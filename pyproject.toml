@@ -1,0 +1,67 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llr-spec"
+version = "0.1.0"
+description = "LLR (Lossless Logit Regrafting): 100% Mathematically Lossless Speculative Tree Decoding with Custom Triton Dynamic-KV GQA Attention"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [
+    {name = "LLR Authors"},
+]
+keywords = [
+    "llm",
+    "speculative-decoding",
+    "lossless-decoding",
+    "triton",
+    "eagle3",
+    "inference-acceleration",
+    "pytorch",
+    "transformers",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "torch>=2.1.0",
+    "transformers>=4.44.0",
+    "numpy>=1.24.0",
+]
+
+[project.optional-dependencies]
+bench = [
+    "datasets>=2.18.0",
+    "scipy>=1.11.0",
+    "accelerate>=0.30.0",
+    "safetensors>=0.4.0",
+    "huggingface-hub>=0.24.0",
+]
+dev = [
+    "pytest>=7.4.0",
+    "scipy>=1.11.0",
+    "build>=1.2.0",
+    "twine>=5.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/YOUR_GITHUB_USERNAME/LLR"
+Repository = "https://github.com/YOUR_GITHUB_USERNAME/LLR"
+Issues = "https://github.com/YOUR_GITHUB_USERNAME/LLR/issues"
+
+[tool.setuptools.packages.find]
+include = ["llr*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"

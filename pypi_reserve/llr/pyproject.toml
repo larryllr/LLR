@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llr"
+version = "0.1.0"
+description = "Meta-package for LLR (Lossless Logit Regrafting) — installs llr-spec"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = [
+    "llr-spec>=0.1.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/YOUR_GITHUB_USERNAME/LLR"
+Repository = "https://github.com/YOUR_GITHUB_USERNAME/LLR"
