@@ -11,6 +11,7 @@ import torch.nn.functional as F
 
 from .adaptive import AdaptiveBudgetController, StepBudget
 from .config import LLRConfig, SamplingConfig
+from .tree_dp import HardwareDPTreeOptimizer, HardwareLatencyProfile
 from .graft import EditGate, ThreeWayGraftTrie
 from .kv_cache import (
     StaticKVCache,
@@ -1906,6 +1907,15 @@ class LLREngine:
             if (use_graft and self.config.enable_adaptive_controller)
             else None
         )
+        dp_optimizer = (
+            HardwareDPTreeOptimizer(
+                HardwareLatencyProfile(bucket_ms=dict(self.config.hardware_bucket_ms))
+                if self.config.hardware_bucket_ms
+                else HardwareLatencyProfile()
+            )
+            if (use_graft and self.config.enable_hardware_dp_tree)
+            else None
+        )
 
         pending_spine: CounterfactualSpine | None = None
         pending_fast_path = False
@@ -2109,6 +2119,15 @@ class LLREngine:
                         max_step_depth=max_step_depth,
                         min_match_len=self.config.suffix_min_match_len,
                     )
+
+            # Pillar 2: Strictly-causal Hardware-Calibrated DP bucket & subtree optimization
+            if dp_optimizer is not None and len(tree) > 1:
+                tree, _ = dp_optimizer.optimize_tree(
+                    tree,
+                    tau_ema=adaptive_ctrl.tau_ema if adaptive_ctrl is not None else 4.0,
+                    is_greedy=sampling.is_greedy,
+                    draft_overhead_ms=0.0 if skip_neural_draft else 6.0,
+                )
 
             # Target tree verification pass
             kv_len_before = get_cache_seq_length(target_cache)

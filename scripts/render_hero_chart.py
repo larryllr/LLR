@@ -1,4 +1,4 @@
-"""Render LLR (Lossless Logit Regrafting) NVIDIA L4 hero benchmark chart using Pillow."""
+"""Render LLR (Lossless Logit Regrafting) publication-grade 4-panel hero benchmark chart."""
 from __future__ import annotations
 
 import pathlib
@@ -21,45 +21,49 @@ def draw_grouped_bar_panel(
     draw: ImageDraw.ImageDraw,
     box: tuple[int, int, int, int],
     title: str,
+    subtitle: str,
     ylabel: str,
     groups: list[str],
     series: list[tuple[str, tuple[int, int, int], list[float]]],
     ymax: float,
     badges: list[str] | None = None,
-    badge_color: tuple[int, int, int] = (180, 28, 28),
+    badge_color: tuple[int, int, int] = (185, 28, 28),
+    val_fmt: str = "{:.1f}",
 ) -> None:
     x0, y0, x1, y1 = box
-    draw.rectangle([x0, y0, x1, y1], fill=(252, 253, 255), outline=(224, 229, 236), width=2)
+    draw.rounded_rectangle([x0, y0, x1, y1], radius=12, fill=(252, 253, 255), outline=(218, 224, 234), width=2)
 
     f_title = load_font(20, bold=True)
-    f_lbl = load_font(14)
-    f_val = load_font(13, bold=True)
-    f_badge = load_font(14, bold=True)
-    f_leg = load_font(14)
+    f_sub = load_font(13)
+    f_lbl = load_font(13)
+    f_val = load_font(12, bold=True)
+    f_badge = load_font(13, bold=True)
+    f_leg = load_font(13, bold=True)
 
     tw = draw.textbbox((0, 0), title, font=f_title)[2]
-    draw.text(((x0 + x1 - tw) // 2, y0 + 16), title, fill=(24, 32, 46), font=f_title)
+    draw.text(((x0 + x1 - tw) // 2, y0 + 12), title, fill=(18, 26, 42), font=f_title)
+    sw = draw.textbbox((0, 0), subtitle, font=f_sub)[2]
+    draw.text(((x0 + x1 - sw) // 2, y0 + 38), subtitle, fill=(92, 104, 122), font=f_sub)
 
-    px0, py0, px1, py1 = x0 + 62, y0 + 62, x1 - 24, y1 - 92
-    draw.line([(px0, py0), (px0, py1)], fill=(60, 70, 86), width=2)
-    draw.line([(px0, py1), (px1, py1)], fill=(60, 70, 86), width=2)
+    px0, py0, px1, py1 = x0 + 70, y0 + 74, x1 - 24, y1 - 86
+    draw.line([(px0, py0), (px0, py1)], fill=(65, 76, 94), width=2)
+    draw.line([(px0, py1), (px1, py1)], fill=(65, 76, 94), width=2)
 
-    # Horizontal grid + y ticks
     for i in range(6):
         v = ymax * i / 5
         yy = int(py1 - (py1 - py0) * (v / ymax))
         if i > 0:
-            draw.line([(px0 + 1, yy), (px1, yy)], fill=(232, 236, 242), width=1)
-        t = f"{int(v)}"
+            draw.line([(px0 + 1, yy), (px1, yy)], fill=(232, 236, 244), width=1)
+        t = f"{int(round(v))}"
         tb = draw.textbbox((0, 0), t, font=f_lbl)
-        draw.text((px0 - 10 - (tb[2] - tb[0]), yy - 8), t, fill=(90, 100, 118), font=f_lbl)
+        draw.text((px0 - 10 - (tb[2] - tb[0]), yy - 8), t, fill=(90, 102, 120), font=f_lbl)
 
-    draw.text((x0 + 12, (py0 + py1) // 2 - 10), ylabel, fill=(80, 90, 106), font=f_lbl)
+    draw.text((x0 + 10, (py0 + py1) // 2 - 10), ylabel, fill=(75, 86, 104), font=f_lbl)
 
     n_groups = len(groups)
     n_series = len(series)
     gw = (px1 - px0) / n_groups
-    bar_area = gw * 0.72
+    bar_area = gw * 0.74
     bw = bar_area / n_series
 
     for gi, gname in enumerate(groups):
@@ -68,101 +72,226 @@ def draw_grouped_bar_panel(
         top_y_group = py1
         for si, (_, color, vals) in enumerate(series):
             val = vals[gi]
-            bh = int((val / ymax) * (py1 - py0))
+            bh = max(2, int((val / ymax) * (py1 - py0)))
             bx0 = int(start_x + si * bw) + 2
             bx1 = int(start_x + (si + 1) * bw) - 2
             by0 = py1 - bh
             top_y_group = min(top_y_group, by0)
             draw.rectangle([bx0, by0, bx1, py1 - 1], fill=color)
-            if not (si == 0 and n_series == 3 and val < ymax * 0.25):
-                vt = f"{val:.1f}"
+            if not (si == 0 and n_series >= 3 and val < ymax * 0.22):
+                vt = val_fmt.format(val)
                 vb = draw.textbbox((0, 0), vt, font=f_val)
                 vw = vb[2] - vb[0]
-                draw.text(((bx0 + bx1 - vw) // 2, by0 - 18), vt, fill=(30, 38, 52), font=f_val)
+                draw.text(((bx0 + bx1 - vw) // 2, by0 - 16), vt, fill=(28, 36, 50), font=f_val)
 
         if badges and badges[gi]:
             bt = badges[gi]
             bb = draw.textbbox((0, 0), bt, font=f_badge)
             bw_txt = bb[2] - bb[0]
-            draw.text((int(gx_center - bw_txt / 2), top_y_group - 42), bt, fill=badge_color, font=f_badge)
+            by_b = max(py0 - 18, top_y_group - 36)
+            draw.text((int(gx_center - bw_txt / 2), by_b), bt, fill=badge_color, font=f_badge)
 
         lines = gname.split("\n")
         for li, line in enumerate(lines):
             lb = draw.textbbox((0, 0), line, font=f_lbl)
             lw = lb[2] - lb[0]
-            draw.text((int(gx_center - lw / 2), py1 + 10 + li * 17), line, fill=(45, 55, 72), font=f_lbl)
+            draw.text((int(gx_center - lw / 2), py1 + 8 + li * 16), line, fill=(40, 50, 68), font=f_lbl)
 
-    # Legend
-    lx = x0 + 26
-    ly = y1 - 36
+    # Centered legend at bottom
+    total_lw = 0
+    for sname, _, _ in series:
+        total_lw += 22 + draw.textbbox((0, 0), sname, font=f_leg)[2] + 24
+    lx = max(x0 + 20, (x0 + x1 - total_lw) // 2)
+    ly = y1 - 30
     for sname, color, _ in series:
-        draw.rectangle([lx, ly + 2, lx + 14, ly + 16], fill=color)
-        draw.text((lx + 20, ly), sname, fill=(45, 55, 72), font=f_leg)
-        lx += draw.textbbox((0, 0), sname, font=f_leg)[2] + 34
+        draw.rectangle([lx, ly + 2, lx + 14, ly + 15], fill=color)
+        draw.text((lx + 20, ly), sname, fill=(40, 50, 68), font=f_leg)
+        lx += 20 + draw.textbbox((0, 0), sname, font=f_leg)[2] + 24
+
+
+def draw_single_bar_panel(
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    title: str,
+    subtitle: str,
+    ylabel: str,
+    labels: list[str],
+    values: list[float],
+    colors: list[tuple[int, int, int]],
+    ymax: float,
+    badges: list[str] | None = None,
+) -> None:
+    x0, y0, x1, y1 = box
+    draw.rounded_rectangle([x0, y0, x1, y1], radius=12, fill=(252, 253, 255), outline=(218, 224, 234), width=2)
+    f_title = load_font(20, bold=True)
+    f_sub = load_font(13)
+    f_lbl = load_font(13)
+    f_val = load_font(13, bold=True)
+    f_badge = load_font(13, bold=True)
+
+    tw = draw.textbbox((0, 0), title, font=f_title)[2]
+    draw.text(((x0 + x1 - tw) // 2, y0 + 12), title, fill=(18, 26, 42), font=f_title)
+    sw = draw.textbbox((0, 0), subtitle, font=f_sub)[2]
+    draw.text(((x0 + x1 - sw) // 2, y0 + 38), subtitle, fill=(92, 104, 122), font=f_sub)
+
+    px0, py0, px1, py1 = x0 + 70, y0 + 74, x1 - 24, y1 - 74
+    draw.line([(px0, py0), (px0, py1)], fill=(65, 76, 94), width=2)
+    draw.line([(px0, py1), (px1, py1)], fill=(65, 76, 94), width=2)
+
+    for i in range(6):
+        v = ymax * i / 5
+        yy = int(py1 - (py1 - py0) * (v / ymax))
+        if i > 0:
+            draw.line([(px0 + 1, yy), (px1, yy)], fill=(232, 236, 244), width=1)
+        t = f"{int(round(v))}"
+        tb = draw.textbbox((0, 0), t, font=f_lbl)
+        draw.text((px0 - 10 - (tb[2] - tb[0]), yy - 8), t, fill=(90, 102, 120), font=f_lbl)
+
+    draw.text((x0 + 10, (py0 + py1) // 2 - 10), ylabel, fill=(75, 86, 104), font=f_lbl)
+
+    n = len(labels)
+    gw = (px1 - px0) / n
+    bw = gw * 0.56
+    for i, (lab, val, col) in enumerate(zip(labels, values, colors)):
+        cx = px0 + gw * (i + 0.5)
+        bx0, bx1 = int(cx - bw / 2), int(cx + bw / 2)
+        bh = max(2, int((val / ymax) * (py1 - py0)))
+        by0 = py1 - bh
+        draw.rectangle([bx0, by0, bx1, py1 - 1], fill=col)
+        vt = f"{val:.1f}"
+        vb = draw.textbbox((0, 0), vt, font=f_val)
+        draw.text((int(cx - (vb[2] - vb[0]) / 2), by0 - 18), vt, fill=(28, 36, 50), font=f_val)
+        if badges and badges[i]:
+            bt = badges[i]
+            bb = draw.textbbox((0, 0), bt, font=f_badge)
+            draw.text((int(cx - (bb[2] - bb[0]) / 2), max(py0 - 16, by0 - 38)), bt, fill=col, font=f_badge)
+        for li, line in enumerate(lab.split("\n")):
+            lb = draw.textbbox((0, 0), line, font=f_lbl)
+            draw.text((int(cx - (lb[2] - lb[0]) / 2), py1 + 8 + li * 16), line, fill=(40, 50, 68), font=f_lbl)
 
 
 def main() -> None:
-    W, H = 2040, 700
-    img = Image.new("RGB", (W, H), (255, 255, 255))
+    W, H = 2240, 1260
+    img = Image.new("RGB", (W, H), (247, 249, 252))
     draw = ImageDraw.Draw(img)
 
-    f_main = load_font(28, bold=True)
-    main_title = "LLR (Lossless Logit Regrafting) — NVIDIA L4 Benchmarks (100% Mathematically Lossless)"
+    f_main = load_font(30, bold=True)
+    f_sub = load_font(16)
+    main_title = "LLR: Lossless Logit Regrafting — 5-Family Real-GPU Benchmark Suite (100% Mathematically Lossless)"
+    sub_title = "NVIDIA L4 24GB (Qwen3-8B, Llama-3.1-8B, Qwen2.5-7B; BF16 / Rowwise FP8 / Fused W4A16 INT4)  |  Blackwell G4 96GB (Basalt C++20 NVFP4)"
     mw = draw.textbbox((0, 0), main_title, font=f_main)[2]
-    draw.text(((W - mw) // 2, 16), main_title, fill=(18, 24, 38), font=f_main)
+    draw.text(((W - mw) // 2, 16), main_title, fill=(15, 23, 42), font=f_main)
+    sw = draw.textbbox((0, 0), sub_title, font=f_sub)[2]
+    draw.text(((W - sw) // 2, 54), sub_title, fill=(71, 85, 105), font=f_sub)
 
-    # Panel 1: Qwen3-8B BF16 Peak Throughput
+    # Panel A (Top-Left): Cross-Family BF16 Lossless Speedup on NVIDIA L4
     draw_grouped_bar_panel(
         draw,
-        (20, 64, 830, 680),
-        "Qwen3-8B BF16 Peak Throughput on L4 (AR vs Vanilla E3 Tree vs LLR)",
+        (24, 88, 1108, 656),
+        "A. Cross-Family BF16 Throughput on NVIDIA L4 (N=16-24, 256 tok)",
+        "Same LLR Triton Dynamic-KV GQA kernel for both Vanilla Spec & LLR (Zero model code edits)",
         "tok/s",
-        ["Code-Edit\nTurn-2", "HumanEval\n(T=0)", "SpecBench\n(T=0)", "GSM8K\n(T=0)", "SpecBench\n(T=0.7)"],
         [
-            ("AR-HF", (150, 160, 174), [15.2, 15.2, 15.3, 15.3, 15.0]),
-            ("Vanilla E3 Tree (Triton)", (32, 102, 232), [49.9, 48.3, 42.1, 47.0, 34.5]),
-            ("LLR (Ours)", (220, 38, 38), [79.7, 72.2, 51.3, 50.1, 37.8]),
+            "Qwen3-8B\nCode-Edit",
+            "Qwen3-8B\nHumanEval",
+            "Llama-3.1-8B\nCode-Edit",
+            "Llama-3.1-8B\nHumanEval",
+            "Qwen2.5-7B\nCode-Edit (G=7)",
+            "Qwen2.5-7B\nGSM8K (G=7)",
         ],
-        ymax=90,
-        badges=["5.24x (+60%)", "4.74x (+49%)", "3.35x (+22%)", "3.29x (+7%)", "2.52x (+10%)"],
+        [
+            ("AR (HF SDPA)", (148, 163, 184), [14.4, 14.4, 14.9, 15.0, 16.2, 16.2]),
+            ("Vanilla Spec (Triton)", (37, 99, 235), [41.9, 43.8, 51.8, 51.7, 28.8, 28.2]),
+            ("LLR Full (Ours)", (220, 38, 38), [60.2, 57.7, 61.3, 54.2, 43.0, 34.5]),
+        ],
+        ymax=75,
+        badges=["4.18x (+44%)", "4.00x (+32%)", "4.10x (+19%)", "3.62x (+5%)", "2.66x (+50%)", "2.13x (+22%)"],
     )
 
-    # Panel 2: Target Tree Latency
+    # Panel B (Top-Right): Roofline Fusion + Zero-Dep Quantization + LLR on L4 (up to 112.3 tok/s!)
     draw_grouped_bar_panel(
         draw,
-        (850, 64, 1430, 680),
-        "Target Tree Latency: HF-SDPA vs LLR Triton GQA (L4)",
-        "ms/pass",
-        ["Q=1\n(AR)", "B=16\n(Fast Path)", "B=32\n(Compact)", "B=48\n(Full Tree)"],
+        (1132, 88, 2216, 656),
+        "B. Roofline Fusion + Zero-Dep Quantization + LLR on L4 (Qwen3-8B, err=0)",
+        "5.73 GiB Total VRAM for Fused Ops + Split-K W4A16 v2 + Rowwise FP8 lm_head + EAGLE-3",
+        "tok/s",
         [
-            ("HF Default SDPA", (112, 126, 145), [64.8, 73.8, 80.7, 82.6]),
-            ("LLR Triton Dynamic-KV GQA", (14, 159, 110), [63.4, 68.6, 75.1, 77.3]),
+            "BF16\n(15.7 GB)",
+            "Rowwise FP8\n(8.85 GB)",
+            "W4A16 v2\n(5.71 GB)",
+            "Fused+W4A16 v2\nCode-Edit (5.73 GB)",
+            "Fused+W4A16 v2\nHumanEval (5.73 GB)",
         ],
-        ymax=95,
-        badges=["-1.4ms", "-5.2ms", "-5.6ms", "-5.3ms"],
-        badge_color=(165, 25, 25),
+        [
+            ("Target AR", (148, 163, 184), [14.4, 23.0, 43.0, 45.8, 47.1]),
+            ("Zero-Draft LLR (0 GB)", (16, 185, 129), [42.2, 72.1, 92.1, 97.4, 61.2]),
+            ("Vanilla E3 Tree", (37, 99, 235), [41.9, 63.1, 74.4, 77.1, 74.2]),
+            ("LLR Ultra (Ours)", (220, 38, 38), [60.2, 95.6, 105.8, 112.3, 95.0]),
+        ],
+        ymax=125,
+        badges=["4.18x", "6.64x", "7.34x", "7.80x (+46%)", "6.59x (+28%)"],
     )
 
-    # Panel 3: Cross-Model Proof Qwen2.5-7B + 0.5B
+    # Panel C (Bottom-Left): 6-Step Incremental Ablation + Tier-2 External Corpus Proof
+    draw_single_bar_panel(
+        draw,
+        (24, 678, 1108, 1236),
+        "C. 6-Step Incremental Ablation (N=32) & External Tier-2 Corpus Proof",
+        "Qwen3-8B BF16 on NVIDIA L4 (256 tok): every system & algorithmic component quantified cleanly",
+        "tok/s",
+        [
+            "AR\nHF-SDPA",
+            "A0: E3\nChain SDPA",
+            "A1: E3\nTree SDPA",
+            "A2: +LLR\nTriton GQA",
+            "A4: +SuffixFP\n& 3-Gram",
+            "A5: Full LLR\n+ EMA",
+            "Tier-1\nOnly (N=12)",
+            "+Tier-2 Ext.\nCorpus (N=12)",
+        ],
+        [14.4, 30.6, 37.0, 41.1, 49.0, 49.9, 39.5, 42.0],
+        [
+            (148, 163, 184),
+            (100, 116, 139),
+            (71, 85, 105),
+            (37, 99, 235),
+            (234, 88, 12),
+            (220, 38, 38),
+            (13, 148, 136),
+            (5, 150, 105),
+        ],
+        ymax=60,
+        badges=["1.00x", "2.12x", "2.56x", "+11.1%", "+19.3%", "3.46x (+22%)", "FP=49/57", "+6.5% (123/137)"],
+    )
+
+    # Panel D (Bottom-Right): Blackwell G4 96GB Basalt C++20 Route C v2/v3 Zero-Regression ABBA
     draw_grouped_bar_panel(
         draw,
-        (1450, 64, 2020, 680),
-        "Cross-Model Proof: Qwen2.5-7B + 0.5B (Odd G=7, 0 Code)",
+        (1132, 678, 2216, 1236),
+        "D. Blackwell G4 96GB Hybrid Gated-DeltaNet (Basalt C++20 27B NVFP4)",
+        "100% VRAM-resident ABBA (OFF/ON/ON/OFF, --spec 16, Plain AR=84.5 tok/s, 11/11 Bit-Exact)",
         "tok/s",
-        ["Qwen2.5-7B\nSpecBench (T=0)", "Qwen2.5-7B\nHumanEval (T=0)"],
         [
-            ("AR-HF", (150, 160, 174), [16.8, 16.8]),
-            ("std_sd (g=5, Triton)", (32, 102, 232), [19.8, 24.1]),
-            ("LLR (Triton)", (220, 38, 38), [25.8, 36.2]),
+            "Code-Edit\nTurn-2",
+            "Code-Edit\nCategory Avg",
+            "GSM8K\nMath",
+            "Structured\nJSON",
+            "HumanEval\nCode",
+            "Overall\nABBA Mean",
         ],
-        ymax=45,
-        badges=["1.53x (+31% vs SD)", "2.15x (+50% vs SD)"],
+        [
+            ("Basalt Native (LLR OFF)", (59, 130, 246), [445.1, 535.5, 442.5, 390.3, 362.7, 426.5]),
+            ("Basalt + LLR v2/v3 (ON)", (220, 38, 38), [525.8, 562.4, 445.5, 397.4, 363.4, 433.6]),
+        ],
+        ymax=650,
+        badges=["+18.1%", "+5.0%", "+0.7%", "+1.8%", "+0.2%", "5.13x (+1.7%)"],
+        badge_color=(15, 118, 110),
     )
 
     out_path = pathlib.Path(__file__).resolve().parent.parent / "assets" / "llr_l4_hero.png"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path)
-    print(f"Saved hero chart -> {out_path}")
+    print(f"Saved 4-panel publication chart -> {out_path} ({out_path.stat().st_size / 1024:.1f} KB)")
 
 
 if __name__ == "__main__":

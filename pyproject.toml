@@ -54,13 +54,23 @@ dev = [
     "twine>=5.0.0",
 ]
 
+[project.scripts]
+llr-index-repo = "llr.plugins.repo_indexer:cli_main"
+llr-serve = "llr.server:cli_main"
+
+[project.entry-points."vllm.general_plugins"]
+llr = "llr.plugins.vllm_plugin:register"
+
 [project.urls]
-Homepage = "https://github.com/YOUR_GITHUB_USERNAME/LLR"
-Repository = "https://github.com/YOUR_GITHUB_USERNAME/LLR"
-Issues = "https://github.com/YOUR_GITHUB_USERNAME/LLR/issues"
+Homepage = "https://github.com/larryllr/LLR"
+Repository = "https://github.com/larryllr/LLR"
+Issues = "https://github.com/larryllr/LLR/issues"
 
 [tool.setuptools.packages.find]
 include = ["llr*"]
+
+[tool.setuptools.package-data]
+"llr.fast_cpu" = ["*.cpp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

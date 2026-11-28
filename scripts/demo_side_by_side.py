@@ -70,11 +70,11 @@ def main() -> None:
 
     prompt_ids = tok.encode(args.prompt, return_tensors="pt")[0].tolist()
 
-    ar = StandardARDecoder(target_backend, sampling=cfg.sampling)
+    ar = StandardARDecoder(target_backend)
     llr = LLREngine(target=target_backend, draft=draft_backend, config=cfg)
 
     # Warmup
-    _ = ar.generate(prompt_ids, max_new_tokens=8)
+    _ = ar.generate(prompt_ids, max_new_tokens=8, sampling=cfg.sampling)
     _ = llr.generate(prompt_ids, max_new_tokens=8)
     torch.cuda.synchronize()
 
@@ -82,7 +82,7 @@ def main() -> None:
     print("1) Baseline Autoregressive Decoding (AR)")
     print("=" * 72)
     t0 = time.perf_counter()
-    res_ar = ar.generate(prompt_ids, max_new_tokens=args.max_new_tokens)
+    res_ar = ar.generate(prompt_ids, max_new_tokens=args.max_new_tokens, sampling=cfg.sampling)
     torch.cuda.synchronize()
     dt_ar = time.perf_counter() - t0
     ar_tps = len(res_ar.generated_ids) / dt_ar

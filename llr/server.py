@@ -1,0 +1,274 @@
+"""Turnkey OpenAI-Compatible Local Server with Live VS Code / IDE Tier-2 Corpus Endpoint (``llr-serve``).
+
+Zero extra dependencies (uses Python stdlib ``http.server.ThreadingHTTPServer``).
+Endpoints:
+  - ``GET  /health``              -> liveness & model info
+  - ``GET  /v1/models``           -> OpenAI model listing
+  - ``POST /v1/chat/completions`` -> 100% lossless LLR-accelerated chat completion
+  - ``POST /v1/llr/corpus``       -> live Tier-2 ``CorpusSuffixIndex`` ingestion (called by ``integrations/vscode-llr-corpus``!)
+  - ``GET  /v1/llr/stats``        -> real-time throughput, ``tau``, Fast-Path hit rate & Tier-2 corpus metrics
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+from .config import LLRConfig, SamplingConfig
+from .engine import LLREngine
+from .plugins.repo_indexer import RepoCorpusIndexer
+from .suffix_bank import CorpusSuffixIndex
+
+
+class LLRServerState:
+    """Thread-safe runtime holding the loaded LLREngine, tokenizer, and live Tier-2 corpus."""
+
+    def __init__(
+        self,
+        model_name: str,
+        engine: LLREngine,
+        tokenizer: Any,
+        corpus_index: CorpusSuffixIndex | None = None,
+    ) -> None:
+        self.model_name = model_name
+        self.engine = engine
+        self.tokenizer = tokenizer
+        self.corpus = corpus_index if corpus_index is not None else (engine.corpus_index or CorpusSuffixIndex())
+        self.engine.corpus_index = self.corpus
+        self.lock = threading.Lock()
+        self.requests_served: int = 0
+        self.total_tokens: int = 0
+        self.total_decode_s: float = 0.0
+        self.corpus_pushes: int = 0
+
+    def ingest_corpus_files(self, files: list[dict[str, Any]]) -> dict[str, int]:
+        added_files = 0
+        added_tokens = 0
+        with self.lock:
+            for item in files:
+                content = item.get("content", "")
+                if not isinstance(content, str) or not content.strip():
+                    continue
+                toks = [int(t) for t in self.tokenizer.encode(content, add_special_tokens=False)]
+                if len(toks) >= 2:
+                    self.corpus.add_sequence(toks)
+                    added_files += 1
+                    added_tokens += len(toks)
+            self.corpus_pushes += 1
+        return {
+            "added_files": added_files,
+            "added_tokens": added_tokens,
+            "corpus_sequences": self.corpus.num_sequences,
+            "corpus_total_tokens": self.corpus.total_tokens,
+        }
+
+    def generate_chat(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        max_tokens: int = 256,
+        temperature: float = 0.0,
+        top_p: float = 1.0,
+        top_k: int = 0,
+    ) -> dict[str, Any]:
+        if hasattr(self.tokenizer, "apply_chat_template"):
+            try:
+                raw = self.tokenizer.apply_chat_template(
+                    messages, tokenize=True, add_generation_prompt=True, enable_thinking=False
+                )
+            except TypeError:
+                raw = self.tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)
+            prompt_ids = [int(x) for x in (raw["input_ids"] if hasattr(raw, "input_ids") else raw)]
+        else:
+            joined = "\n".join(f"{m.get('role', 'user')}: {m.get('content', '')}" for m in messages) + "\nassistant:"
+            prompt_ids = [int(t) for t in self.tokenizer.encode(joined, add_special_tokens=False)]
+
+        samp = SamplingConfig(temperature=float(temperature), top_p=float(top_p), top_k=int(top_k))
+        eos_id = getattr(self.tokenizer, "eos_token_id", None)
+
+        with self.lock:
+            t0 = time.perf_counter()
+            res = self.engine.generate(
+                prompt_ids,
+                max_new_tokens=int(max_tokens),
+                sampling=samp,
+                eos_token_id=eos_id,
+                corpus_index=self.corpus,
+            )
+            dt = max(time.perf_counter() - t0, 1e-6)
+            # Commit generated output into persistent Tier-2 corpus for instant multi-turn reuse!
+            if len(res.generated_ids) >= 8:
+                self.corpus.add_sequence(list(res.generated_ids))
+            self.requests_served += 1
+            self.total_tokens += len(res.generated_ids)
+            self.total_decode_s += dt
+
+        text = self.tokenizer.decode(res.generated_ids, skip_special_tokens=True)
+        return {
+            "id": f"chatcmpl-llr-{uuid.uuid4().hex[:12]}",
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": self.model_name,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": text},
+                    "finish_reason": "stop" if (eos_id is not None and res.generated_ids and res.generated_ids[-1] == eos_id) else "length",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": len(prompt_ids),
+                "completion_tokens": len(res.generated_ids),
+                "total_tokens": len(prompt_ids) + len(res.generated_ids),
+            },
+            "llr_telemetry": {
+                "tokens_per_sec": round(len(res.generated_ids) / dt, 2),
+                "mean_accepted_per_pass": round(res.telemetry.mean_accepted_per_pass, 3),
+                "fast_path_bypasses": int(res.telemetry.fast_path_bypasses),
+                "corpus_sequences": self.corpus.num_sequences,
+            },
+        }
+
+
+def make_llr_http_server(state: LLRServerState, host: str = "127.0.0.1", port: int = 8000) -> ThreadingHTTPServer:
+    """Create a configured ``ThreadingHTTPServer`` serving OpenAI chat + LLR Tier-2 corpus endpoints."""
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+        def _send_json(self, code: int, obj: Any) -> None:
+            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path == "/health":
+                self._send_json(200, {"status": "ok", "loaded": True, "model": state.model_name})
+            elif self.path == "/v1/models":
+                self._send_json(
+                    200,
+                    {"object": "list", "data": [{"id": state.model_name, "object": "model", "owned_by": "llr"}]},
+                )
+            elif self.path == "/v1/llr/stats":
+                avg_tps = state.total_tokens / max(state.total_decode_s, 1e-6)
+                self._send_json(
+                    200,
+                    {
+                        "model": state.model_name,
+                        "requests_served": state.requests_served,
+                        "total_tokens": state.total_tokens,
+                        "avg_tokens_per_sec": round(avg_tps, 2),
+                        "corpus_pushes": state.corpus_pushes,
+                        "corpus_sequences": state.corpus.num_sequences,
+                        "corpus_total_tokens": state.corpus.total_tokens,
+                    },
+                )
+            else:
+                self._send_json(404, {"error": f"Unknown endpoint {self.path}"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except Exception as exc:
+                self._send_json(400, {"error": f"Invalid JSON: {exc}"})
+                return
+
+            if self.path == "/v1/llr/corpus":
+                files = body.get("files", [])
+                if not isinstance(files, list):
+                    self._send_json(400, {"error": "'files' must be a list"})
+                    return
+                res = state.ingest_corpus_files(files)
+                self._send_json(200, {"status": "ok", **res})
+            elif self.path == "/v1/chat/completions":
+                msgs = body.get("messages", [])
+                if not isinstance(msgs, list) or not msgs:
+                    self._send_json(400, {"error": "'messages' must be a non-empty list"})
+                    return
+                out = state.generate_chat(
+                    msgs,
+                    max_tokens=int(body.get("max_tokens", 256)),
+                    temperature=float(body.get("temperature", 0.0)),
+                    top_p=float(body.get("top_p", 1.0)),
+                    top_k=int(body.get("top_k", 0)),
+                )
+                self._send_json(200, out)
+            else:
+                self._send_json(404, {"error": f"Unknown endpoint {self.path}"})
+
+    return ThreadingHTTPServer((host, int(port)), _Handler)
+
+
+def cli_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Start turnkey OpenAI-compatible LLR local inference server.")
+    parser.add_argument("--model", required=True, help="Target HF model ID or path (e.g. Qwen/Qwen3-8B)")
+    parser.add_argument("--eagle3", default="", help="Optional EAGLE-3 draft model ID (omit for Zero-Draft mode)")
+    parser.add_argument("--quant", choices=("bf16", "fp8", "int4"), default="bf16", help="Zero-dependency target quantization")
+    parser.add_argument("--fuse-ops", action="store_true", default=True, help="Fuse Target RMSNorm + GateUp SwiGLU")
+    parser.add_argument("--repo", default="", help="Optional workspace/repo path to pre-index into Tier-2 corpus")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args(argv)
+
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from .eagle3 import Eagle3DraftBackend, Eagle3DraftModel
+    from .engine import HFModelBackend
+    from .quant import quantize_target_fp8_sm89, quantize_target_int4_triton
+    from .target_opt import optimize_target_model_lossless
+
+    tok = AutoTokenizer.from_pretrained(args.model)
+    model = AutoModelForCausalLM.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda").eval()
+    if args.fuse_ops:
+        opt_sum = optimize_target_model_lossless(model)
+        print(f"[llr-serve] Fused {opt_sum.rms_norms_fused} RMSNorm + {opt_sum.mlps_fused} SwiGLU MLP layers", flush=True)
+    if args.quant == "fp8":
+        q = quantize_target_fp8_sm89(model, quantize_lm_head=True, rowwise=True)
+        print(f"[llr-serve] Rowwise FP8 quantized {q.layers_quantized} layers ({q.compression_ratio:.2f}x)", flush=True)
+    elif args.quant == "int4":
+        q = quantize_target_int4_triton(model, group_size=128, quantize_lm_head_fp8=True)
+        print(f"[llr-serve] W4A16+FP8Head quantized {q.layers_quantized} layers ({q.compression_ratio:.2f}x)", flush=True)
+
+    target_be = HFModelBackend(model, tok, use_cuda_graph=True, use_tree_cuda_graph=True, use_triton_tree_attn=True)
+    draft_be = None
+    if args.eagle3:
+        target_be.enable_eagle3_aux_capture()
+        e3 = Eagle3DraftModel.from_pretrained(
+            args.eagle3, target_embed_weight=model.get_input_embeddings().weight, device="cuda", dtype=torch.bfloat16
+        )
+        e3.quantize_fp8_sm89(quantize_lm_head=True, quantize_fc=True)
+        draft_be = Eagle3DraftBackend(e3, use_cuda_graph=True)
+
+    corpus = CorpusSuffixIndex()
+    if args.repo:
+        idx = RepoCorpusIndexer(lambda s: tok.encode(s, add_special_tokens=False), corpus_index=corpus)
+        st = idx.index_directory(args.repo)
+        print(f"[llr-serve] Pre-indexed {st.files_indexed} files ({st.total_tokens:,} tokens) in {st.elapsed_ms:.1f} ms", flush=True)
+
+    cfg = LLRConfig.ultra(temperature=0.0) if draft_be is not None else LLRConfig.zero_draft(temperature=0.0)
+    engine = LLREngine(target=target_be, draft=draft_be, config=cfg, corpus_index=corpus)
+    state = LLRServerState(args.model, engine, tok, corpus_index=corpus)
+    srv = make_llr_http_server(state, host=args.host, port=args.port)
+    print(f"[llr-serve] Serving {args.model} on http://{args.host}:{args.port} (POST /v1/chat/completions & /v1/llr/corpus)", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli_main())

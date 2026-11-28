@@ -1,0 +1,42 @@
+{
+  "name": "llr-corpus-companion",
+  "displayName": "LLR Tier-2 Corpus Companion",
+  "description": "Streams open workspace files to an LLR-enabled LLM serving engine (vLLM / SGLang / Basalt) for instant 100% lossless Tier-2 Zero-Draft Fast-Path code-edit acceleration.",
+  "version": "0.1.0",
+  "publisher": "larryllr",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Machine Learning", "Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "llr.syncWorkspaceCorpus",
+        "title": "LLR: Sync Active Workspace to Tier-2 Corpus"
+      }
+    ],
+    "configuration": {
+      "title": "LLR Corpus Companion",
+      "properties": {
+        "llr.serverUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8000",
+          "description": "Base URL of your LLR-enabled OpenAI-compatible serving endpoint."
+        },
+        "llr.autoSyncOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically push saved source files to LLR Tier-2 CorpusSuffixIndex."
+        },
+        "llr.maxFileBytes": {
+          "type": "number",
+          "default": 131072,
+          "description": "Maximum file size in bytes pushed per save."
+        }
+      }
+    }
+  }
+}

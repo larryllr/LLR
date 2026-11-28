@@ -109,6 +109,10 @@ class LLRConfig:
     # dynamically across T=0 and T>0 regimes (zero per-dataset manual tuning!)
     enable_adaptive_controller: bool = False
 
+    # Pillar 2: Hardware-calibrated Sequoia-style online DP bucket & subtree optimizer (100% lossless)
+    enable_hardware_dp_tree: bool = False
+    hardware_bucket_ms: dict[int, float] | None = None
+
     # Adaptive Hybrid Half-Draft: when a strong spine exists (below ultra-strict 0-draft threshold),
     # trim draft depth to save draft latency without risking a tau=1 Fast-Path miss
     enable_hybrid_half_draft: bool = False
@@ -155,6 +159,31 @@ class LLRConfig:
             enable_adaptive_controller=True,
             sampling=SamplingConfig(temperature=temperature, top_p=top_p, top_k=top_k),
         )
+
+    @classmethod
+    def ultra(
+        cls,
+        *,
+        temperature: float = 0.0,
+        top_p: float = 1.0,
+        top_k: int = 0,
+        max_tree_nodes: int = 48,
+        draft_max_nodes: int = 32,
+        draft_beam_width: int = 4,
+        hardware_bucket_ms: dict[int, float] | None = None,
+    ) -> "LLRConfig":
+        """Recommended preset + Hardware-Calibrated Sequoia-style DP Tree Optimizer (100% lossless)."""
+        cfg = cls.recommended(
+            temperature=temperature,
+            top_p=top_p,
+            top_k=top_k,
+            max_tree_nodes=max_tree_nodes,
+            draft_max_nodes=draft_max_nodes,
+            draft_beam_width=draft_beam_width,
+        )
+        cfg.enable_hardware_dp_tree = True
+        cfg.hardware_bucket_ms = dict(hardware_bucket_ms) if hardware_bucket_ms is not None else None
+        return cfg
 
     @classmethod
     def zero_draft(
