@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.1%2B-EE4C2C.svg)](https://pytorch.org/)
 [![Lossless](https://img.shields.io/badge/Distribution-100%25_Mathematically_Lossless-16a34a.svg)](#mathematical-losslessness)
-[![Tests](https://img.shields.io/badge/Tests-34%2F34_PyTest_%2B_5%2F5_C%2B%2B20%2FSM120_CUDA-2563eb.svg)](#mathematical-losslessness)
+[![Tests](https://img.shields.io/badge/Tests-35%2F35_PyTest_%2B_5%2F5_C%2B%2B20%2FSM120_CUDA-2563eb.svg)](#mathematical-losslessness)
 
 </div>
 
@@ -16,6 +16,9 @@
 
 <p align="center">
   <img src="assets/llr_l4_hero.png" alt="LLR 6-Scale Real-GPU Benchmark Suite" width="100%" />
+</p>
+<p align="center">
+  <img src="assets/llr_mechanics_scaling.png" alt="LLR SM120 Memory Bound, Long-Context Scaling & Temperature Sweep" width="100%" />
 </p>
 
 ---
@@ -36,7 +39,10 @@
   - **`Qwen2.5-7B-Instruct` + `0.5B` (Odd `G=7` GQA, `0/72` mismatches)**: Code-Edit **`42.98 tok/s (2.66×, +49.5% vs Std-SD)`**, HumanEval **`29.13 (+23.2%)`**, GSM8K **`34.45 (+22.4%)`**, MT-Bench **`22.52 (+33.9%)`**.
 - **Blackwell G4 96GB (`RTX PRO 6000` SM120) Hybrid Gated-DeltaNet + MoE (Basalt C++20/CUDA)**:
   - **`Qwen3.8-27B NVFP4` (100% VRAM-resident, ABBA `OFF/ON/ON/OFF`, `11/11` bit-exact)**: **`+18.14%`** on Turn-2 `code_edit_2` (`445.05 → 525.79 tok/s`), positive zero-regression gains across **all 4 categories** (`426.49 → 433.57 tok/s`, **`5.13×`** vs Plain AR `84.46 tok/s`).
-  - **Real Blackwell SM120 CUDA Fork-Join Gated-DeltaNet Tree Kernel** ([gdn_tree_window.cu](integrations/basalt/src/kernels/cuda/gdn_tree_window.cu), `5/5` Basalt `ctest` passing): **`0.00e+00`** bit-exact parity vs Basalt's upstream `dec_gdn_rec_split`, **zero global HBM checkpoint writes**, **zero extra shared memory (`40,576 B`)** for 4-branch fan-out trees via LIFO shared-memory union with `wab`, **`39.62 μs/layer`** (**`1.36×`** faster than 4 separate linear chains `53.89 μs`), and **`10.24 μs/layer`** non-contiguous path commit!
+  - **Real Blackwell SM120 CUDA Fork-Join Gated-DeltaNet Tree Kernel** ([gdn_tree_window.cu](integrations/basalt/src/kernels/cuda/gdn_tree_window.cu), `5/5` Basalt `ctest` passing): **`0.00e+00`** bit-exact parity vs Basalt's upstream `dec_gdn_rec_split`, **zero global HBM checkpoint writes**, **zero extra shared memory (`40,576 B`)** for 4-branch fan-out trees via LIFO shared-memory union with `wab`, **`39.62 μs/layer`** (**`1.36×`** faster than 4 separate linear chains `53.89 μs`), and a provable Heavy-Child-Last DFS upper bound (**Proposition 1**: $D_{\text{fork}} \le \lfloor \log_2 L \rfloor \le 3 \implies \le 69.2\,\text{KB} < 99\,\text{KB}$ for **every** 16-node tree!).
+- **Long-Context Scaling (`512 → 8192`) & Full Stochastic Temperature Robustness (`T = 0.0 → 1.0`, `Qwen3-8B` BF16 on L4)**:
+  - **Triton Dynamic-KV GQA (`B=48`, 8K cap)**: **`1.57×`** faster than Static-KV HF SDPA at `L=512` (`77.35 vs 121.78 ms`) and **`1.52×`** faster than Dynamic-KV HF SDPA at `L=8192` (`90.45 vs 137.87 ms`, **`4.2×`** flatter slope!).
+  - **Stochastic Sampling (`top_p=0.9`, `N=12` mixed)**: LLR **expands** its gain over Vanilla EAGLE-3 Tree from **`+24.0%`** (`T=0.0`: `52.51 vs 42.36`) to **`+26.1%`** (`T=0.6`), **`+29.6%`** (`T=0.8`: `47.07 vs 36.33`), and **`+27.5%`** (`T=1.0`: `47.05 vs 36.90`), backed by a **30,000-trial full-pipeline Pearson $\chi^2$ audit** (`p > 0.01` across all 6 regimes).
 - **Turnkey Ecosystem & Plugins**:
   - One-command OpenAI-compatible local server (**`llr-serve`**) with live **`/v1/llr/corpus`** endpoint + **VS Code / Cursor Companion Extension** ([integrations/vscode-llr-corpus](integrations/vscode-llr-corpus/README.md));
   - Official **vLLM V1 general plugin** (`vllm.general_plugins` entry point), **SGLang `EAGLEWorker` hook**, **`llr-index-repo`** Git corpus CLI, and **`7.05 μs/query` C++17 `FastSuffixIndex`**.
@@ -177,7 +183,7 @@ See [integrations/serving/README.md](integrations/serving/README.md) for complet
 
 ## Mathematical Losslessness
 
-Run the complete **34-test** Python verification suite locally (CPU or CUDA):
+Run the complete **35-test** Python verification suite locally (CPU or CUDA):
 
 ```bash
 pytest -v

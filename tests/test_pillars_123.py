@@ -150,3 +150,81 @@ def test_vllm_sglang_and_repo_indexer_plugins(tmp_path: pathlib.Path) -> None:
     assert worker.calls == 0  # EAGLE forward bypassed!
     hook.uninstall()
     assert not hasattr(worker, "llr_adapter")
+
+
+def test_sm120_heavy_child_last_lifo_bound() -> None:
+    """Proposition 1: Heavy-Child-Last DFS bounds LIFO fork-stack depth D_fork <= floor(log2(L)) <= 3
+    for every 16-node tree (<= 69,248 B < 101,376 B Blackwell SM120 opt-in shared memory)."""
+    import math
+    import random
+
+    def run_heavy_last_lifo(children: dict[int, list[int]]) -> tuple[int, int]:
+        weight: dict[int, int] = {}
+
+        def calc_w(u: int) -> int:
+            weight[u] = 1 if not children[u] else sum(calc_w(c) for c in children[u])
+            return weight[u]
+
+        calc_w(0)
+        order: list[int] = []
+        parent_map: dict[int, int] = {}
+        slot_map: dict[int, int] = {}
+        free_slots: list[int] = []
+        max_slots = 0
+
+        def dfs(u: int, par: int) -> None:
+            nonlocal max_slots
+            idx = len(order)
+            order.append(u)
+            parent_map[idx] = par
+            ch = sorted(children[u], key=lambda c: weight[c])
+            if len(ch) <= 1:
+                slot_map[idx] = -1
+                for c in ch:
+                    dfs(c, idx)
+            else:
+                s = free_slots.pop() if free_slots else max_slots
+                if s == max_slots:
+                    max_slots += 1
+                slot_map[idx] = s
+                for c in ch[:-1]:
+                    dfs(c, idx)
+                free_slots.append(s)
+                dfs(ch[-1], idx)
+
+        dfs(0, -1)
+        state_at = {0: "S0"}
+        cur_state = "S0"
+        cur_node = -1
+        ckpt: dict[int, str] = {}
+        for t in range(len(order)):
+            p = parent_map[t]
+            if t > 0 and p != cur_node:
+                cur_state = ckpt[slot_map[p]]
+            assert cur_state == (state_at[p] if p >= 0 else "S0")
+            cur_state = f"{cur_state}->{t}"
+            state_at[t] = cur_state
+            cur_node = t
+            if slot_map[t] >= 0:
+                ckpt[slot_map[t]] = cur_state
+        return max_slots, weight[0]
+
+    # Worst-case complete binary tree of height 3 (15 nodes, 8 leaves) + 1 node = 16 nodes
+    cb: dict[int, list[int]] = {i: [] for i in range(16)}
+    for i in range(7):
+        cb[i] = [2 * i + 1, 2 * i + 2]
+    cb[14] = [15]
+    ms_cb, l_cb = run_heavy_last_lifo(cb)
+    assert ms_cb == 3 and ms_cb <= int(math.floor(math.log2(l_cb)))
+
+    rng = random.Random(2026)
+    for _ in range(2000):
+        ch: dict[int, list[int]] = {i: [] for i in range(16)}
+        for u in range(1, 16):
+            ch[rng.randrange(0, u)].append(u)
+        ms, leaves = run_heavy_last_lifo(ch)
+        assert ms <= int(math.floor(math.log2(max(1, leaves))))
+        assert ms <= 3
+        smem_bytes = 20096 + max(20480, ms * 128 * 32 * 4)
+        assert smem_bytes <= 69248 < 101376
+
