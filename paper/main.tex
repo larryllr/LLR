@@ -7,6 +7,8 @@
 \usepackage{microtype}
 \usepackage{xcolor}
 \usepackage{multirow}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
 
 \newtheorem{theorem}{Theorem}
 \newtheorem{lemma}{Lemma}
@@ -14,8 +16,10 @@
 
 \title{\textbf{LLR: Lossless Logit Regrafting for Multi-Source Speculative Tree Decoding across Transformer and Hybrid Linear-Attention LLMs}}
 \author{
-  LLR Authors \\
-  \texttt{https://github.com/larryllr/LLR}
+  Liangrui Li \\
+  Independent Researcher \\
+  \texttt{kuankuanllr@gmail.com} \\
+  \url{https://github.com/larryllr/LLR}
 }
 \date{}
 
@@ -36,7 +40,14 @@ Yet three major inefficiencies remain largely untapped in practice:
   \item \textbf{Architectural boundary on hybrid linear-attention models.} Modern frontier models such as \texttt{Qwen3.8-27B/125B} combine 3:1 Gated-DeltaNet recurrent layers with sparse attention and MoE. Because recurrent states update sequentially ($S_t = \alpha_t S_{t-1} + \beta_t (v_t - S_{t-1} k_t) k_t^\top$), native engines like Basalt verify only single linear chains, preventing parallel multi-source tree merging unless recurrent state branching is explicitly handled.
 \end{enumerate}
 
-We address all three fronts in \textbf{LLR (Lossless Logit Regrafting)}, verified end-to-end by 34 automated unit and statistical tests (including 18,000-trial Pearson $\chi^2$ stochastic distribution checks), 4 C++20 Basalt \texttt{ctest} suites, and live benchmarks across NVIDIA L4 (Ada SM89) and NVIDIA RTX PRO 6000 Blackwell G4 (SM120).
+We address all three fronts in \textbf{LLR (Lossless Logit Regrafting)} (Figure~\ref{fig:arch}), verified end-to-end by 34 automated unit and statistical tests (including 18,000-trial Pearson $\chi^2$ stochastic distribution checks), 4 C++20 Basalt \texttt{ctest} suites, and live benchmarks across NVIDIA L4 (Ada SM89) and NVIDIA RTX PRO 6000 Blackwell G4 (SM120).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{llr_architecture.png}
+\caption{Overview of the \textbf{LLR (Lossless Logit Regrafting)} inference loop. Four strictly-causal proposal sources merge into a compact CUDA-Graph-aligned trie verified in one fused roofline target pass, feeding rejected-branch target logits back into three-way counterfactual spines and the online 3-gram bank at zero extra GPU cost.}
+\label{fig:arch}
+\end{figure}
 
 \section{Method: Lossless Logit Regrafting (LLR)}
 
@@ -46,7 +57,30 @@ At verification step $t$, the target model evaluates a topological trie $\mathca
   \item \textbf{Primary \& Secondary Counterfactual Spines} $\mathcal{S}^{(1)}, \mathcal{S}^{(2)}$ by tracing target-greedy (or exact counterfactual $p_{\text{cf},j}$-sampled) continuations down rejected sibling subtrees;
   \item \textbf{Online 3/2/1-Gram Target Transition Bank} (\texttt{TargetTransitionBank}) populated from top-$k$ predictions of \emph{all} verified and rejected tree nodes (zero extra forward passes).
 \end{enumerate}
-Conditioned on $y^*$, LLR aligns $\mathcal{S}^{(1)}$ and $\mathcal{S}^{(2)}$ against the post-rejection state via three zero-GPU-cost edit hypotheses---\textbf{Substitution} (re-rooting spine suffix under $y^*$), \textbf{Insertion} (shifting spine alignment by one token), and \textbf{Deletion} (advancing past a spurious draft token when $w_1 = y^*$)---and prefix-merges them with the neural draft beam, two-tier suffix continuations, and 3-gram bank rollouts into $\mathcal{T}_{t+1}$.
+Conditioned on $y^*$, LLR aligns $\mathcal{S}^{(1)}$ and $\mathcal{S}^{(2)}$ against the post-rejection state via three zero-GPU-cost edit hypotheses---\textbf{Substitution} (re-rooting spine suffix under $y^*$), \textbf{Insertion} (shifting spine alignment by one token), and \textbf{Deletion} (advancing past a spurious draft token when $w_1 = y^*$)---and prefix-merges them with the neural draft beam, two-tier suffix continuations, and 3-gram bank rollouts into $\mathcal{T}_{t+1}$ (Algorithm~\ref{alg:llr}).
+
+\begin{algorithm}[t]
+\caption{Lossless Logit Regrafting (LLR) Decoding Loop}
+\label{alg:llr}
+\begin{algorithmic}[1]
+\Require Target model $M$, optional drafter $D$, prompt $x_{1:L}$, persistent Tier-2 corpus $\mathcal{C}$, sampling config $\mathcal{S}$
+\State Prefill $M(x_{1:L}) \to y^*$; initialize Tier-1 suffix index $\mathcal{I}_1$, 3-gram bank $\mathcal{B}$, spine $\mathcal{P} \leftarrow \varnothing$, EMA/DP controller $\Phi$
+\While{not stopped}
+  \State Query $\mathcal{I}_1 \cup \mathcal{C}$ and $\mathcal{B}$ at root $y^*$ for causal suffix chains $\mathcal{L}_{\text{sfx}}$ and bank chains $\mathcal{L}_{\text{bank}}$
+  \If{dual-confirmed Zero-Draft Fast-Path triggers (or $D = \varnothing$)}
+    \State $\mathcal{T}_{\text{draft}} \leftarrow \varnothing$ \Comment{Skip GPU drafting completely (0\,ms draft latency)}
+  \Else
+    \State $\mathcal{T}_{\text{draft}} \leftarrow \textsc{ParallelBeamDraft}(D, y^*, \Phi.\text{budget}())$
+  \EndIf
+  \State $\mathcal{T} \leftarrow \textsc{ThreeWayGraftTrie}(y^*, \mathcal{P}, \mathcal{T}_{\text{draft}}, \mathcal{L}_{\text{sfx}}, \mathcal{L}_{\text{bank}})$ \Comment{Causal priority: $\text{sfx} \to \text{bank} \to \text{ins} \to \text{sub} \to \text{del} \to \text{draft}$}
+  \State Stitch spare slots inside current CUDA-Graph bucket $B^*$; apply optional Hardware DP pruner $\Phi.\text{optimize}(\mathcal{T})$
+  \State $Z_{0:|\mathcal{T}|-1} \leftarrow M.\textsc{ForwardTree}(\mathcal{T})$ \Comment{Single fused Triton Dynamic-KV GQA + W4A16/FP8 CUDA-Graph pass}
+  \State $(a, y^*_{\text{next}}, R) \leftarrow \textsc{ExactResidualVerify}(\mathcal{T}, Z, \mathcal{S})$ \Comment{Theorem~\ref{thm:lossless}: 100\% distribution-exact}
+  \State Compact target KV cache via single-launch Triton kernel; update $\mathcal{B}$ from \emph{all} rows $Z_{0:|\mathcal{T}|-1}$
+  \State Salvage primary/secondary counterfactual spines $\mathcal{P}$ from rejected children $R$; update $\mathcal{I}_1, \Phi$; $y^* \leftarrow y^*_{\text{next}}$
+\EndWhile
+\end{algorithmic}
+\end{algorithm}
 
 \subsection{Two-Tier Persistent \texttt{CorpusSuffixIndex} \& Zero-Draft Fast-Path}
 LLR pairs a per-request Tier-1 prompt/history suffix index with a persistent Tier-2 \texttt{CorpusSuffixIndex} shared across turns, workspace files, and RAG chunks (accelerated to $7.05\,\mu\text{s/query}$ via a zero-dependency C++17 \texttt{ctypes} module). When a suffix match is either sufficiently long ($\ell \ge 5$) or \emph{dual-confirmed} by the 3-gram Target Bank ($\ell \ge 3$ and top-1 agreement), LLR triggers a \textbf{Zero-Draft Fast-Path} that skips neural draft execution completely while preserving full target verification.
@@ -91,7 +125,7 @@ All NVIDIA L4 (24\,GB, $300\,\text{GB/s}$) experiments evaluate 256-token genera
 \subsection{Cross-Family BF16 Lossless Evaluation (NVIDIA L4)}
 \begin{table}[h]
 \centering
-\small
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{llrrrrrr}
 \toprule
 Model Family (VRAM) & Benchmark ($N$) & AR-HF & Zero-Draft LLR & E3-Chain / SD & E3-Tree (Triton) & \textbf{LLR Full (Ours)} & vs.\ AR / vs.\ Tree \\
@@ -116,7 +150,7 @@ Model Family (VRAM) & Benchmark ($N$) & AR-HF & Zero-Draft LLR & E3-Chain / SD &
   & GSM8K ($20$)     & 16.19 & --- & 28.15 & --- & \textbf{34.45} ($\pm$3.30) & \textbf{2.13$\times$ / +22.4\%} \\
   & MT-Bench ($20$)  & 16.19 & --- & 16.82 & --- & \textbf{22.52} ($\pm$3.60) & \textbf{1.39$\times$ / +33.9\%} \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \caption{Three-family BF16 throughput (aggregate tok/s, per-prompt std in parentheses, 256\,tok) on NVIDIA L4. Zero algorithmic mismatches across all 248 prompts (0/88 on Llama-3.1, 0/72 on Qwen2.5; one BF16 $Q{>}1$ vs.\ $Q{=}1$ GEMM rounding tie on \texttt{Qwen3} \texttt{EventEmitter\_7} pos.\ 184 identical across all speculative methods). Underlined Zero-Draft LLR (0\,GB draft VRAM) beats EAGLE-3 Tree on Qwen3 Code-Edit.}
 \label{tab:main_l4}
 \end{table}
@@ -126,7 +160,7 @@ LLR's Triton Dynamic-KV GQA attention cuts $B=48$ verification pass latency by $
 
 \begin{table}[h]
 \centering
-\small
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{lrrrrr}
 \toprule
 Incremental Configuration (\texttt{Qwen3-8B} BF16, L4, $N=32$, 256\,tok) & Agg.\ tok/s & Mean $\pm$ Std & $\tau$ & Draft OH & Speedup \\
@@ -143,7 +177,7 @@ A4: + Suffix Fast-Path \& 3-Gram Target Bank & 49.02 & 51.27 $\pm$ 13.55 & 4.41 
 AR (15.82\,tok/s) $\to$ LLR Tier-1 Only & 39.49 & 39.63 $\pm$ 2.50 & 3.47 & 12.8\% & 2.50$\times$ (FP 49/57) \\
 \textbf{LLR + Tier-2 Persistent External Corpus} & \textbf{42.04} & \textbf{42.18 $\pm$ 2.45} & \textbf{3.63} & \textbf{11.0\%} & \textbf{2.66$\times$ (+6.5\%, FP 123/137)} \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \caption{Six-step incremental ablation ($N=32$) and pure external-corpus Tier-2 proof ($N=12$) on \texttt{Qwen3-8B} BF16 (L4).}
 \label{tab:ablation}
 \end{table}
@@ -151,7 +185,7 @@ AR (15.82\,tok/s) $\to$ LLR Tier-1 Only & 39.49 & 39.63 $\pm$ 2.50 & 3.47 & 12.8
 \subsection{Roofline Operator Fusion + Zero-Dependency Quantization (NVIDIA L4)}
 \begin{table}[h]
 \centering
-\small
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{lrrrrrrr}
 \toprule
 \texttt{Qwen3-8B} Mode (L4, $N=8$, 256\,tok) & VRAM & $Q1 / B16 / B32 / B48$\,(ms) & Split & AR & Zero-Draft & E3-Tree & \textbf{LLR (Ours)} \\
@@ -164,7 +198,7 @@ Split-K W4A16 v2 + FP8 \texttt{lm\_head} & 5.71\,GiB & 22.4 / 31.9 / 37.8 / 45.0
 \textbf{Fused Ops + W4A16 v2 + FP8 Head} & \textbf{5.73\,GiB} & \textbf{20.7 / 30.2 / 34.2 / 40.1} & \textbf{Code-Edit} & 45.79 & \textbf{97.39} & 77.09 & \textbf{112.33} (\textbf{7.80$\times$}, err=0) \\
 \textbf{Fused Ops + W4A16 v2 + FP8 Head} & \textbf{5.73\,GiB} & \textbf{20.7 / 30.2 / 34.2 / 40.1} & \textbf{HumanEval} & 47.08 & 61.17 & 74.17 & \textbf{94.96} (\textbf{6.59$\times$}, err=0) \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \caption{Roofline operator fusion (145$\times$ \texttt{F.rms\_norm} + 36$\times$ fused \texttt{GateUp} + Triton SwiGLU) stacked with zero-dependency target quantization and LLR on a single NVIDIA L4. Multipliers are relative to BF16 HF-SDPA AR (14.40\,tok/s). All 48 Fused+W4A16 runs pass with 0 audit errors.}
 \label{tab:roofline}
 \end{table}
@@ -172,7 +206,7 @@ Split-K W4A16 v2 + FP8 \texttt{lm\_head} & 5.71\,GiB & 22.4 / 31.9 / 37.8 / 45.0
 \subsection{Blackwell G4 96GB Hybrid Linear-Attention Study (Basalt C++20)}
 \begin{table}[h]
 \centering
-\small
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{lrrrrr}
 \toprule
 \texttt{Qwen3.8-27B NVFP4} (19.7\,GiB, 100\% VRAM, \texttt{--spec 16}) & Code-Edit (Turn-2) & Structured & GSM8K & HumanEval & Overall ABBA \\
@@ -182,16 +216,35 @@ Basalt Native (\texttt{LLR OFF}, ABBA Mean) & 535.53 (445.05) & 390.27 & 442.47 
 \textbf{Basalt + LLR Route C v2/v3 (\texttt{BASALT\_LLR=1})} & \textbf{562.37 (525.79)} & \textbf{397.39} & \textbf{445.47} & \textbf{363.44} & \textbf{433.57\,tok/s (5.13$\times$)} \\
 Net Delta (11/11 Bit-Exact) & \textbf{+5.01\% (+18.14\%)} & \textbf{+1.82\%} & \textbf{+0.68\%} & \textbf{+0.22\%} & \textbf{+1.66\% (0 Regression)} \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \caption{Interleaved ABBA (\texttt{OFF/ON/ON/OFF}) evaluation of C++20 \texttt{LLRRegrafter} inside Basalt on Blackwell G4 96GB (\texttt{RTX PRO 6000}). All 4 categories improve simultaneously with 11/11 character-exact parity.}
 \label{tab:basalt_g4}
 \end{table}
 
 On the larger 125B MoE model (\texttt{Qwen3.8-Flash-Next 125B NVFP4}, 122.64\,GiB exceeding 96\,GiB VRAM, \texttt{--spec 8}), Basalt + LLR maintains 11/11 bit-exact parity (`Plain AR 126.17` $\to$ `Basalt OFF 404.99` $\to$ `Basalt+LLR ON 437.08\,tok/s`, 51 Zero-Draft fast-path triggers via \texttt{mtp.prefill()} synchronization). Critically, our per-prompt acceptance-length audit shows that on \texttt{gsm8k\_2/3}, accepted length \texttt{dl} remained identical (`4.6`/`4.4`) despite faster wall-clock time, indicating that part of the 125B wall-clock shift reflects host-RAM MoE expert cache warm-up order rather than pure token-acceptance gain; we therefore treat the 100\% VRAM-resident 27B ABBA experiment (Table~\ref{tab:basalt_g4}) as the clean controlled hybrid benchmark.
 
-Why does LLR yield $+22\%$ to $+51\%$ over neural tree baselines on pure Transformers (Table~\ref{tab:main_l4}--\ref{tab:roofline}) versus $+1.7\%$ overall ($+18.1\%$ on multi-turn edits) in single-chain Basalt? Because pure Transformers verify all candidate sources \emph{simultaneously in parallel} via a 48-node tree mask, whereas single-chain Gated-DeltaNet forces LLR proposals to compete with native DFlash2/MTP drafts for the same linear slots. Validating our C++20 \texttt{DeltaNetTreeVerifier} (\texttt{deltanet\_tree\_verify\_test}) on a 16-node, 3-fork LLR multi-source tree confirms \textbf{5.33$\times$ recurrent state memory savings} ($3$ vs.\ $16$ snapshots) and \textbf{0.00e+00 max numerical error} against independent sequential rollouts---providing a direct blueprint for future multi-branch hybrid linear-attention verification kernels.
+Why does LLR yield $+22\%$ to $+51\%$ over neural tree baselines on pure Transformers (Tables~\ref{tab:main_l4}--\ref{tab:roofline}) versus $+1.7\%$ overall ($+18.1\%$ on multi-turn edits) in single-chain Basalt? Because pure Transformers verify all candidate sources \emph{simultaneously in parallel} via a 48-node tree mask, whereas single-chain Gated-DeltaNet forces LLR proposals to compete with native DFlash2/MTP drafts for the same linear slots. Validating our C++20 \texttt{DeltaNetTreeVerifier} (\texttt{deltanet\_tree\_verify\_test}) on a 16-node, 3-fork LLR multi-source tree confirms \textbf{5.33$\times$ recurrent state memory savings} ($3$ vs.\ $16$ snapshots) and \textbf{0.00e+00 max numerical error} against independent sequential rollouts---providing a direct blueprint for future multi-branch hybrid linear-attention verification kernels.
 
 \section{Related Work \& Limitations}
+\begin{table}[h]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+Method & Zero Retrain & Exact $T{>}0$ & Rejected-Logit Salvage & 3-Way Edit & Tier-2 Corpus & Odd-GQA Triton + W4A16 & Hybrid DeltaNet \\
+\midrule
+SpecInfer~\cite{miao2024specinfer} & \checkmark & \checkmark & --- & --- & --- & --- & --- \\
+Medusa~\cite{cai2024medusa} / EAGLE-3~\cite{li2025eagle3} & --- & \checkmark & --- & --- & --- & --- & --- \\
+Sequoia~\cite{chen2024sequoia} & \checkmark & \checkmark & --- & --- & --- & --- & --- \\
+PLD~\cite{saxena2023pld} / LLMA~\cite{yang2023llma} & \checkmark & --- & --- & --- & Partial & --- & --- \\
+Token Recycling~\cite{luo2025tokenrecycling} & \checkmark & --- & Adjacency matrix & --- & --- & --- & --- \\
+\textbf{LLR (Ours)} & \textbf{\checkmark} & \textbf{\checkmark} & \textbf{Spines + $p_{\text{cf}}$ + 3-Gram} & \textbf{\checkmark} & \textbf{\checkmark} & \textbf{\checkmark} & \textbf{\checkmark} \\
+\bottomrule
+\end{tabular}}
+\caption{Capability comparison of LLR against representative speculative decoding frameworks.}
+\label{tab:related}
+\end{table}
+
 \paragraph{Related Work.}
 LLR builds orthogonally on speculative decoding~\cite{leviathan2023fast,chen2023accelerating}, tree verification~\cite{miao2024specinfer,cai2024medusa,chen2024sequoia}, hidden-state feature drafters~\cite{li2024eagle2,li2025eagle3}, prompt/history lookup~\cite{saxena2023pld,yang2023llma,fu2024lookahead}, and rejected-token recycling~\cite{luo2025tokenrecycling}. Unlike Token Recycling, which populates an unconditioned adjacency matrix, LLR extracts target-validated multi-step counterfactual spines with three-way edit alignment (\textsc{Sub}/\textsc{Ins}/\textsc{Del}) and exact $p_{\text{cf}}$ distributions for $T>0$, integrates a persistent two-tier \texttt{CorpusSuffixIndex} with dual-confirmed zero-draft fast paths, and co-designs Triton Dynamic-KV GQA attention, operator fusion, and zero-dependency Split-K W4A16 quantization.
 

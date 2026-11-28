@@ -175,9 +175,9 @@ And inside Basalt (`integrations/basalt/`), all **4 C++20 `ctest` suites** (`suf
 ## Citation
 
 ```bibtex
-@misc{llr2026,
+@misc{li2026llr,
   title  = {LLR: Lossless Logit Regrafting for Multi-Source Speculative Tree Decoding across Transformer and Hybrid Linear-Attention LLMs},
-  author = {LLR Authors},
+  author = {Liangrui Li},
   year   = {2026},
   url    = {https://github.com/larryllr/LLR}
 }

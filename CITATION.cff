@@ -6,7 +6,10 @@ date-released: 2026-11-28
 license: Apache-2.0
 repository-code: "https://github.com/larryllr/LLR"
 authors:
-  - name: "LLR Authors"
+  - family-names: "Li"
+    given-names: "Liangrui"
+    email: "kuankuanllr@gmail.com"
+    affiliation: "Independent Researcher"
 keywords:
   - speculative decoding
   - lossless inference acceleration
