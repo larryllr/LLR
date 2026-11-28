@@ -1,7 +1,7 @@
 // include/basalt/spec/deltanet_tree_verify.hpp - Exact Fork-Join Tree-Structured Gated-DeltaNet Verification.
 //
-// Solves the core architectural bottleneck of hybrid linear-attention models (Gated DeltaNet + MoE such as
-// Qwen3.8-27B / Qwen3.8-125B): standard single-chain verification cannot verify multi-branch LLR trees
+// Solves the core architectural bottleneck of hybrid linear-attention models (Gated DeltaNet + MoE):
+// standard single-chain verification cannot verify multi-branch LLR trees
 // (MTP + Sub/Ins/Del + Suffix + 3-Gram Bank) simultaneously.
 //
 // Fork-Join State Checkpointing verifies an arbitrary N-node topological tree with ONLY F <= N state

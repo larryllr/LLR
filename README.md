@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.1%2B-EE4C2C.svg)](https://pytorch.org/)
 [![Lossless](https://img.shields.io/badge/Distribution-100%25_Mathematically_Lossless-16a34a.svg)](#mathematical-losslessness)
-[![Tests](https://img.shields.io/badge/Tests-35%2F35_PyTest_%2B_5%2F5_C%2B%2B20%2FSM120_CUDA-2563eb.svg)](#mathematical-losslessness)
+[![Tests](https://img.shields.io/badge/Tests-35%2F35_PyTest_%2B_12%2F12_Basalt%2FStrata_C%2B%2B20%2FCUDA-2563eb.svg)](#mathematical-losslessness)
 
 </div>
 
@@ -56,7 +56,9 @@
 3. **Custom Triton Dynamic-KV GQA Tree Attention (`llr/triton_tree_attn.py`)**: Zero-model-edit HF registration (`ALL_ATTENTION_FUNCTIONS["llr_tree"]`) supporting odd GQA (`G=7`), dynamic CUDA-Graph KV bounds, and `-8.5% to -10.2%` faster tree verification.
 4. **Roofline Target Fusion + Zero-Dependency Quantization (`llr/target_opt.py`, `llr/quant.py`)**: `F.rms_norm` + fused `QKV` + fused `GateUp` + single-pass Triton SwiGLU stacked with Per-Token Rowwise FP8 and Single-Weight-Read Split-K W4A16 INT4 (`5.73 GiB` for 8B, `20.07 GiB` for 32B!).
 5. **Hardware-Calibrated DP Tree & Online EMA Controller (`llr/tree_dp.py`, `llr/adaptive.py`)**: Strictly-causal dynamic bucket & frontier control (`LLRConfig.ultra()` / `LLRConfig.recommended()`).
-6. **Basalt C++20/SM120-CUDA Integration (`integrations/basalt/`)**: Zero-regression Route C v2/v3 patch (`BASALT_LLR=1`, Top-K harvesting, `BASALT_LLR_CORPUS_FILE`), C++20 `DeltaNetTreeVerifier`, native Blackwell SM120 CUDA Fork-Join kernel (`gdn_tree_window.cu`), plus self-contained Colab G4 notebook ([notebooks/colab_llm_unified_LLR_Bench.ipynb](notebooks/colab_llm_unified_LLR_Bench.ipynb)).
+6. **Basalt & Strata C++20 / SM120-CUDA Integrations (`integrations/basalt/`, `integrations/strata/`)**:
+   - **Basalt (`v0.5.7+` HEAD `3a47e03`)**: Zero-regression Route C v2/v3 patch (`BASALT_LLR=1`, Top-K harvesting, `BASALT_LLR_CORPUS_FILE`), C++20 `DeltaNetTreeVerifier`, native Blackwell SM120 CUDA Fork-Join kernel (`gdn_tree_window.cu`), plus self-contained Colab G4 notebook ([notebooks/colab_llm_unified_LLR_Bench.ipynb](notebooks/colab_llm_unified_LLR_Bench.ipynb)).
+   - **Strata (`v0.2.23+` HEAD `4560d03`)**: Backend-agnostic C++20 `strata::spec::DraftSource` plugin ([integrations/strata/](integrations/strata/README.md), `+17 / -3` lines across 5 upstream files, `STRATA_LLR=1` + `STRATA_LLR_CORPUS_FILE` with `--lookup-chain`), compiling across CPU, CUDA, HIP, Metal, and SYCL (`7/7` Strata `ctest` passing, `2.50×` multi-turn step speedup, `60/60` 3-way counterfactual spine salvage, `0` regression on unseen text).
 
 ---
 
