@@ -13,7 +13,7 @@ Before pushing or uploading, update `YOUR_GITHUB_USERNAME` and `LLR Authors` in:
 1. Create a new public (or private until arXiv drops) repository named **`LLR`** at https://github.com/new (do **not** initialize with README/License, since this folder already has them).
 2. Run inside `C:\Users\宽宽\.gemini\antigravity\scratch\LLR`:
 ```bash
-git remote add origin https://github.com/YOUR_GITHUB_USERNAME/LLR.git
+git remote add origin https://github.com/larryllr/LLR.git
 git branch -M main
 git push -u origin main
 ```

@@ -14,5 +14,5 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/YOUR_GITHUB_USERNAME/LLR"
-Repository = "https://github.com/YOUR_GITHUB_USERNAME/LLR"
+Homepage = "https://github.com/larryllr/LLR"
+Repository = "https://github.com/larryllr/LLR"

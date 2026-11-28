@@ -79,7 +79,14 @@ Registered directly into HuggingFace \texttt{ALL\_ATTENTION\_FUNCTIONS["llr\_tre
 For linear-chain hybrid engines (Basalt C++20 on Blackwell G4), we implement \texttt{LLRRegrafter} (Route C v2/v3) with an adaptive EMA precision guard ($\text{EMA}_{\text{fp}} \ge 0.94\,\text{EMA}_{\text{draft}}$), high-precision verbatim gating ($\ell \ge 8$ or $\ell \ge 6$ bank-confirmed), zero-cost Top-$K$ harvesting from \texttt{cv->top\_ids()}, and offline repository pre-warming via \texttt{BASALT\_LLR\_CORPUS\_FILE}. To remove the single-chain bottleneck entirely in future hybrid kernels, we further introduce \texttt{DeltaNetTreeVerifier}, which traverses an arbitrary $N$-node LLR tree in DFS order using a single working state buffer and allocates recurrent state checkpoints \emph{strictly at fork nodes} ($\text{out-degree} > 1$, $F \ll N$).
 
 \section{Experiments}
-All NVIDIA L4 (24\,GB, $300\,\text{GB/s}$) experiments evaluate 256-token generations with BF16 tie-audited greedy verification (gap $\le 0.5$) and $T=0.7, p=0.9$ stochastic sampling. All Blackwell G4 (96\,GB RTX PRO 6000) experiments run Basalt C++20 NVFP4 with character-for-character bit-exact audits.
+All NVIDIA L4 (24\,GB, $300\,\text{GB/s}$) experiments evaluate 256-token generations with BF16 tie-audited greedy verification (gap $\le 0.5$) and $T=0.7, p=0.9$ stochastic sampling. All Blackwell G4 (96\,GB RTX PRO 6000) experiments run Basalt C++20 NVFP4 with character-for-character bit-exact audits. Figure~\ref{fig:hero} summarizes end-to-end results across all five model families and hardware platforms.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{llr_l4_hero.png}
+\caption{End-to-end 100\% mathematically lossless LLR benchmarks across five model families on NVIDIA L4 24\,GB (Panels A--C: BF16, Rowwise FP8, Fused+Split-K W4A16 INT4, 6-step ablation, and external Tier-2 corpus proof) and NVIDIA Blackwell G4 96\,GB (Panel D: Basalt C++20 27B NVFP4 interleaved ABBA).}
+\label{fig:hero}
+\end{figure}
 
 \subsection{Cross-Family BF16 Lossless Evaluation (NVIDIA L4)}
 \begin{table}[h]

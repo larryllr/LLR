@@ -4,7 +4,7 @@ title: "LLR: Lossless Logit Regrafting for Multi-Source Speculative Tree Decodin
 version: 0.1.0
 date-released: 2026-11-28
 license: Apache-2.0
-repository-code: "https://github.com/YOUR_GITHUB_USERNAME/LLR"
+repository-code: "https://github.com/larryllr/LLR"
 authors:
   - name: "LLR Authors"
 keywords:
