@@ -38,6 +38,7 @@ except Exception:
 class TargetOptSummary:
     rms_norms_fused: int
     mlps_fused: int
+    qkv_fused: int
     triton_swiglu_enabled: bool
 
 
@@ -186,19 +187,96 @@ def _is_standard_swiglu_mlp(mod: nn.Module) -> bool:
     return True
 
 
+class _FusedQKVShared(nn.Module):
+    """Owns the single fused ``qkv_proj = nn.Linear(H, q_dim + k_dim + v_dim)`` & slices Q/K/V."""
+
+    def __init__(self, q_proj: nn.Linear, k_proj: nn.Linear, v_proj: nn.Linear) -> None:
+        super().__init__()
+        self.q_dim = int(q_proj.out_features)
+        self.k_dim = int(k_proj.out_features)
+        self.v_dim = int(v_proj.out_features)
+        has_bias = (q_proj.bias is not None) or (k_proj.bias is not None) or (v_proj.bias is not None)
+        dev = q_proj.weight.device
+        dt = q_proj.weight.dtype
+        in_f = int(q_proj.in_features)
+        fused = nn.Linear(in_f, self.q_dim + self.k_dim + self.v_dim, bias=has_bias, device=dev, dtype=dt)
+        with torch.no_grad():
+            fused.weight[: self.q_dim].copy_(q_proj.weight)
+            fused.weight[self.q_dim : self.q_dim + self.k_dim].copy_(k_proj.weight)
+            fused.weight[self.q_dim + self.k_dim :].copy_(v_proj.weight)
+            if has_bias and fused.bias is not None:
+                fused.bias.zero_()
+                if q_proj.bias is not None:
+                    fused.bias[: self.q_dim].copy_(q_proj.bias)
+                if k_proj.bias is not None:
+                    fused.bias[self.q_dim : self.q_dim + self.k_dim].copy_(k_proj.bias)
+                if v_proj.bias is not None:
+                    fused.bias[self.q_dim + self.k_dim :].copy_(v_proj.bias)
+        self.qkv_proj: nn.Module = fused
+        self._last_x_id: int = -1
+        self._last_qkv: torch.Tensor | None = None
+
+    def project(self, x: torch.Tensor, role: str) -> torch.Tensor:
+        if role == "q" or self._last_qkv is None or self._last_x_id != id(x):
+            qkv = self.qkv_proj(x)
+            self._last_x_id = id(x)
+            self._last_qkv = qkv
+        else:
+            qkv = self._last_qkv
+        if role == "q":
+            return qkv[..., : self.q_dim]
+        if role == "k":
+            return qkv[..., self.q_dim : self.q_dim + self.k_dim]
+        out = qkv[..., self.q_dim + self.k_dim :]
+        # Drop cached tensor reference immediately after V so activation memory is freed!
+        self._last_qkv = None
+        self._last_x_id = -1
+        return out
+
+
+class _QKVSliceProxy(nn.Module):
+    """Lightweight proxy replacing ``attn.{q,k,v}_proj`` without altering Attention.forward."""
+
+    def __init__(self, shared: _FusedQKVShared, role: str, own_shared: bool = False) -> None:
+        super().__init__()
+        self._role = role
+        # Register `shared` as a submodule ONLY on q_proj so quantizers see `qkv_proj` strictly once!
+        if own_shared:
+            self.shared = shared
+        else:
+            object.__setattr__(self, "_shared_ref", shared)
+
+    def _get_shared(self) -> _FusedQKVShared:
+        return self.shared if hasattr(self, "shared") else object.__getattribute__(self, "_shared_ref")
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self._get_shared().project(x, self._role)
+
+
+def _is_standard_qkv_attn(mod: nn.Module) -> bool:
+    if not (hasattr(mod, "q_proj") and hasattr(mod, "k_proj") and hasattr(mod, "v_proj")):
+        return False
+    q, k, v = getattr(mod, "q_proj"), getattr(mod, "k_proj"), getattr(mod, "v_proj")
+    if not (isinstance(q, nn.Linear) and isinstance(k, nn.Linear) and isinstance(v, nn.Linear)):
+        return False
+    return q.in_features == k.in_features == v.in_features
+
+
 def optimize_target_model_lossless(
     model: nn.Module,
     *,
     fuse_rmsnorm: bool = True,
     fuse_mlp: bool = True,
+    fuse_qkv: bool = True,
 ) -> TargetOptSummary:
-    """In-place fuse RMSNorm and SwiGLU Gate+Up MLP layers with zero accuracy loss.
+    """In-place fuse RMSNorm, SwiGLU Gate+Up MLP, and QKV projections with zero accuracy loss.
 
     Call this *before* ``quantize_target_fp8_sm89`` or ``quantize_target_int4_triton``
-    so the fused ``gate_up_proj`` is quantized as a single combined GEMM!
+    so fused ``gate_up_proj`` and ``qkv_proj`` are quantized as single combined GEMMs!
     """
     rms_count = 0
     mlp_count = 0
+    qkv_count = 0
 
     if fuse_rmsnorm and hasattr(F, "rms_norm"):
         rms_paths: list[tuple[str, str]] = []
@@ -213,6 +291,21 @@ def optimize_target_model_lossless(
             setattr(parent, leaf, FusedRMSNorm(mod.weight, eps))
             del mod
             rms_count += 1
+
+    if fuse_qkv:
+        attn_paths: list[str] = []
+        for full_name, mod in model.named_modules():
+            if _is_standard_qkv_attn(mod):
+                attn_paths.append(full_name)
+        for full_name in attn_paths:
+            attn = model.get_submodule(full_name)
+            shared = _FusedQKVShared(attn.q_proj, attn.k_proj, attn.v_proj)
+            attn.q_proj = _QKVSliceProxy(shared, "q", own_shared=True)
+            attn.k_proj = _QKVSliceProxy(shared, "k", own_shared=False)
+            attn.v_proj = _QKVSliceProxy(shared, "v", own_shared=False)
+            qkv_count += 1
+            if qkv_count % 12 == 0 and torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
     if fuse_mlp:
         mlp_paths: list[tuple[str, str]] = []
@@ -235,5 +328,6 @@ def optimize_target_model_lossless(
     return TargetOptSummary(
         rms_norms_fused=rms_count,
         mlps_fused=mlp_count,
+        qkv_fused=qkv_count,
         triton_swiglu_enabled=HAS_TRITON,
     )

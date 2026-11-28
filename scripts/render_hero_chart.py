@@ -63,7 +63,7 @@ def draw_grouped_bar_panel(
     n_groups = len(groups)
     n_series = len(series)
     gw = (px1 - px0) / n_groups
-    bar_area = gw * 0.74
+    bar_area = gw * 0.76
     bw = bar_area / n_series
 
     for gi, gname in enumerate(groups):
@@ -78,7 +78,7 @@ def draw_grouped_bar_panel(
             by0 = py1 - bh
             top_y_group = min(top_y_group, by0)
             draw.rectangle([bx0, by0, bx1, py1 - 1], fill=color)
-            if not (si == 0 and n_series >= 3 and val < ymax * 0.22):
+            if True:
                 vt = val_fmt.format(val)
                 vb = draw.textbbox((0, 0), vt, font=f_val)
                 vw = vb[2] - vb[0]
@@ -97,7 +97,6 @@ def draw_grouped_bar_panel(
             lw = lb[2] - lb[0]
             draw.text((int(gx_center - lw / 2), py1 + 8 + li * 16), line, fill=(40, 50, 68), font=f_lbl)
 
-    # Centered legend at bottom
     total_lw = 0
     for sname, _, _ in series:
         total_lw += 22 + draw.textbbox((0, 0), sname, font=f_leg)[2] + 24
@@ -175,10 +174,10 @@ def main() -> None:
     img = Image.new("RGB", (W, H), (247, 249, 252))
     draw = ImageDraw.Draw(img)
 
-    f_main = load_font(30, bold=True)
-    f_sub = load_font(16)
-    main_title = "LLR: Lossless Logit Regrafting — 5-Family Real-GPU Benchmark Suite (100% Mathematically Lossless)"
-    sub_title = "NVIDIA L4 24GB (Qwen3-8B, Llama-3.1-8B, Qwen2.5-7B; BF16 / Rowwise FP8 / Fused W4A16 INT4)  |  Blackwell G4 96GB (Basalt C++20 NVFP4)"
+    f_main = load_font(29, bold=True)
+    f_sub = load_font(15)
+    main_title = "LLR: Lossless Logit Regrafting — 6-Scale Real-GPU Benchmark Suite (7B to 125B, 100% Lossless)"
+    sub_title = "NVIDIA L4 24GB (7B/8B BF16, Rowwise FP8, Fused W4A16 v2)  |  Blackwell G4 96GB (Qwen3-32B + Basalt C++20/SM120-CUDA)"
     mw = draw.textbbox((0, 0), main_title, font=f_main)[2]
     draw.text(((W - mw) // 2, 16), main_title, fill=(15, 23, 42), font=f_main)
     sw = draw.textbbox((0, 0), sub_title, font=f_sub)[2]
@@ -208,28 +207,29 @@ def main() -> None:
         badges=["4.18x (+44%)", "4.00x (+32%)", "4.10x (+19%)", "3.62x (+5%)", "2.66x (+50%)", "2.13x (+22%)"],
     )
 
-    # Panel B (Top-Right): Roofline Fusion + Zero-Dep Quantization + LLR on L4 (up to 112.3 tok/s!)
+    # Panel B (Top-Right): Roofline Fusion + Zero-Dep Quantization across 8B (L4) AND 32B (Blackwell G4)!
     draw_grouped_bar_panel(
         draw,
         (1132, 88, 2216, 656),
-        "B. Roofline Fusion + Zero-Dep Quantization + LLR on L4 (Qwen3-8B, err=0)",
-        "5.73 GiB Total VRAM for Fused Ops + Split-K W4A16 v2 + Rowwise FP8 lm_head + EAGLE-3",
+        "B. Roofline Fusion + Zero-Dep Quantization + 32B Scale (0/96 Errors)",
+        "L4 8B (5.73 GiB -> 112.3 tok/s, 7.80x)  |  Blackwell G4 Qwen3-32B (BF16 111.0; W4A16 20.1 GiB -> 128.0, 6.34x)",
         "tok/s",
         [
-            "BF16\n(15.7 GB)",
-            "Rowwise FP8\n(8.85 GB)",
-            "W4A16 v2\n(5.71 GB)",
-            "Fused+W4A16 v2\nCode-Edit (5.73 GB)",
-            "Fused+W4A16 v2\nHumanEval (5.73 GB)",
+            "8B FP8\nL4 (8.9G)",
+            "8B Fused+W4\nCE L4 (5.7G)",
+            "8B Fused+W4\nHE L4 (5.7G)",
+            "32B BF16\nCE G4 (63.8G)",
+            "32B Fused+W4\nCE G4 (20.1G)",
+            "32B Fused+W4\nHE G4 (20.1G)",
         ],
         [
-            ("Target AR", (148, 163, 184), [14.4, 23.0, 43.0, 45.8, 47.1]),
-            ("Zero-Draft LLR (0 GB)", (16, 185, 129), [42.2, 72.1, 92.1, 97.4, 61.2]),
-            ("Vanilla E3 Tree", (37, 99, 235), [41.9, 63.1, 74.4, 77.1, 74.2]),
-            ("LLR Ultra (Ours)", (220, 38, 38), [60.2, 95.6, 105.8, 112.3, 95.0]),
+            ("Target AR", (148, 163, 184), [23.0, 45.8, 47.1, 20.2, 59.4, 60.3]),
+            ("Zero-Draft LLR (0G)", (16, 185, 129), [72.1, 97.4, 61.2, 63.4, 84.1, 52.3]),
+            ("Vanilla E3 Tree", (37, 99, 235), [63.1, 77.1, 74.2, 84.7, 104.8, 94.9]),
+            ("LLR Ultra (Ours)", (220, 38, 38), [95.6, 112.3, 95.0, 111.0, 128.0, 107.2]),
         ],
-        ymax=125,
-        badges=["4.18x", "6.64x", "7.34x", "7.80x (+46%)", "6.59x (+28%)"],
+        ymax=145,
+        badges=["6.64x (+51%)", "7.80x (+46%)", "6.59x (+28%)", "5.50x (+31%)", "6.34x (+22%)", "5.28x (+13%)"],
     )
 
     # Panel C (Bottom-Left): 6-Step Incremental Ablation + Tier-2 External Corpus Proof
@@ -264,12 +264,12 @@ def main() -> None:
         badges=["1.00x", "2.12x", "2.56x", "+11.1%", "+19.3%", "3.46x (+22%)", "FP=49/57", "+6.5% (123/137)"],
     )
 
-    # Panel D (Bottom-Right): Blackwell G4 96GB Basalt C++20 Route C v2/v3 Zero-Regression ABBA
+    # Panel D (Bottom-Right): Blackwell G4 96GB Hybrid Gated-DeltaNet + Live SM120 CUDA Kernel callout
     draw_grouped_bar_panel(
         draw,
         (1132, 678, 2216, 1236),
-        "D. Blackwell G4 96GB Hybrid Gated-DeltaNet (Basalt C++20 27B NVFP4)",
-        "100% VRAM-resident ABBA (OFF/ON/ON/OFF, --spec 16, Plain AR=84.5 tok/s, 11/11 Bit-Exact)",
+        "D. Blackwell G4 Hybrid Gated-DeltaNet (Basalt 27B ABBA + SM120 CUDA)",
+        "27B NVFP4 ABBA (11/11 Bit-Exact) | SM120 Fork-Join Kernel: 39.6 us/L (1.36x vs Naive, +0 B SMEM, 0.00e+00 err)",
         "tok/s",
         [
             "Code-Edit\nTurn-2",
@@ -291,7 +291,9 @@ def main() -> None:
     out_path = pathlib.Path(__file__).resolve().parent.parent / "assets" / "llr_l4_hero.png"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path)
-    print(f"Saved 4-panel publication chart -> {out_path} ({out_path.stat().st_size / 1024:.1f} KB)")
+    paper_path = pathlib.Path(__file__).resolve().parent.parent / "paper" / "llr_l4_hero.png"
+    img.save(paper_path)
+    print(f"Saved 4-panel publication chart -> {out_path} & {paper_path} ({out_path.stat().st_size / 1024:.1f} KB)")
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ def main() -> None:
     basalt_root = pathlib.Path(sys.argv[1]).resolve()
     here = pathlib.Path(__file__).resolve().parent
 
-    # 1. Copy LLR C++20 sources & unit tests (Route C v3: LLRRegrafter + Fork-Join DeltaNet Tree Verifier)
+    # 1. Copy LLR C++20 + Blackwell SM120 CUDA sources & unit tests (Route C v3 + Fork-Join GDN Tree CUDA)
     copies = [
         ("include/basalt/spec/llr_regrafter.hpp", "include/basalt/spec/llr_regrafter.hpp"),
         ("src/spec/llr_regrafter.cpp", "src/spec/llr_regrafter.cpp"),
@@ -47,6 +47,9 @@ def main() -> None:
         ("include/basalt/spec/deltanet_tree_verify.hpp", "include/basalt/spec/deltanet_tree_verify.hpp"),
         ("src/spec/deltanet_tree_verify.cpp", "src/spec/deltanet_tree_verify.cpp"),
         ("tests/spec/deltanet_tree_verify_test.cpp", "tests/spec/deltanet_tree_verify_test.cpp"),
+        ("include/basalt/kernels/gdn_tree_window.hpp", "include/basalt/kernels/gdn_tree_window.hpp"),
+        ("src/kernels/cuda/gdn_tree_window.cu", "src/kernels/cuda/gdn_tree_window.cu"),
+        ("tests/kernels/gdn_tree_cuda_test.cu", "tests/kernels/gdn_tree_cuda_test.cu"),
     ]
     for src_rel, dst_rel in copies:
         dst = basalt_root / dst_rel
@@ -58,6 +61,13 @@ def main() -> None:
     patch_file(
         basalt_root / "CMakeLists.txt",
         [
+            (
+                "                        src/kernels/cuda/gdn_window.cu\n"
+                "                        src/kernels/cuda/gdn_commit.cu",
+                "                        src/kernels/cuda/gdn_window.cu\n"
+                "                        src/kernels/cuda/gdn_tree_window.cu\n"
+                "                        src/kernels/cuda/gdn_commit.cu",
+            ),
             (
                 "add_library(spec STATIC src/spec/suffix_drafter.cpp src/spec/controller.cpp src/spec/draft_policy.cpp)",
                 "add_library(spec STATIC src/spec/suffix_drafter.cpp src/spec/controller.cpp src/spec/draft_policy.cpp src/spec/llr_regrafter.cpp src/spec/deltanet_tree_verify.cpp)",
@@ -74,10 +84,14 @@ def main() -> None:
                 "  basalt_cpu_test(NAME llr_regrafter_test COMMAND llr_regrafter_test)\n"
                 "  add_executable(deltanet_tree_verify_test tests/spec/deltanet_tree_verify_test.cpp)\n"
                 "  target_link_libraries(deltanet_tree_verify_test PRIVATE spec)\n"
-                "  basalt_cpu_test(NAME deltanet_tree_verify_test COMMAND deltanet_tree_verify_test)",
+                "  basalt_cpu_test(NAME deltanet_tree_verify_test COMMAND deltanet_tree_verify_test)\n"
+                "  add_executable(gdn_tree_cuda_test tests/kernels/gdn_tree_cuda_test.cu)\n"
+                "  target_include_directories(gdn_tree_cuda_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)\n"
+                "  target_link_libraries(gdn_tree_cuda_test PRIVATE kernels core ${_gpu_runtime_target})\n"
+                "  basalt_gpu_test(NAME gdn_tree_cuda_test COMMAND gdn_tree_cuda_test)",
             ),
         ],
-        sentinel="deltanet_tree_verify.cpp",
+        sentinel="gdn_tree_window.cu",
     )
 
     # 3. qfn_state.hpp (add persistent LLRRegrafter member to QfnRuntime)

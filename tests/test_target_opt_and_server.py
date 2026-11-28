@@ -36,9 +36,10 @@ def test_target_rmsnorm_and_gateup_swiglu_fusion_bit_exact() -> None:
     m_opt = Qwen2ForCausalLM(cfg).eval()
     m_opt.load_state_dict(m_ref.state_dict())
 
-    summary = optimize_target_model_lossless(m_opt, fuse_rmsnorm=True, fuse_mlp=True)
+    summary = optimize_target_model_lossless(m_opt, fuse_rmsnorm=True, fuse_mlp=True, fuse_qkv=True)
     assert summary.rms_norms_fused == 5  # 2 layers * 2 norms + 1 final norm
     assert summary.mlps_fused == 2
+    assert summary.qkv_fused == 2
 
     x = torch.randint(0, 256, (1, 12))
     with torch.no_grad():
@@ -47,9 +48,9 @@ def test_target_rmsnorm_and_gateup_swiglu_fusion_bit_exact() -> None:
     max_diff = (y_ref - y_opt).abs().max().item()
     assert max_diff < 1e-4, f"Fused target logits diverged: max_diff={max_diff}"
 
-    # Verify quantization stacks cleanly right on top of fused gate_up_proj!
+    # Verify quantization stacks cleanly right on top of fused qkv_proj & gate_up_proj!
     qsum = quantize_target_int4_triton(m_opt, group_size=128, min_dim=128)
-    assert qsum.layers_quantized >= 12  # 2 layers * (q,k,v,o + fused gate_up + down)
+    assert qsum.layers_quantized >= 8  # 2 layers * (fused qkv + o + fused gate_up + down)
 
 
 def test_llr_http_server_chat_and_vscode_corpus_endpoint() -> None:
