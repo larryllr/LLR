@@ -151,29 +151,90 @@ def main() -> None:
         "        if (o.mtp_max_t == 0) o.mtp_max_t = o.spec;\n"
         "        const int chain_base = o.spec;\n"
         "        o.spec = std::max(chain_base, std::min(std::max(chain_base, o.mtp_max_t) + o.lookup_chain, 8));  // kVerifyNarrowT\n"
-        "        strata::spec::register_llr_draft_source_from_env();\n"
-        "    }",
+        "    }\n"
+        "    if (o.spec >= 2) strata::spec::register_llr_draft_source_from_env();",
         "generate.cpp: opt-in STRATA_LLR=1 DraftSource registration",
     )
     patch_once(
         gen_cpp,
-        "if (o.lookup_chain > 0 && !merged) extra_sources_observe(",
+        "const bool extra_src_on = o.lookup_chain > 0 || !strata::spec::extra_draft_sources().empty();",
+        "            if (o.lookup_chain > 0) {\n"
+        "                extra_sources_reset();\n"
+        "                for (int64_t t : ids) { const int32_t t32 = (int32_t) t; extra_sources_append(&t32, 1); }\n"
+        "            }",
+        "            const bool extra_src_on = o.lookup_chain > 0 || !strata::spec::extra_draft_sources().empty();\n"
+        "            if (extra_src_on) {\n"
+        "                extra_sources_reset();\n"
+        "                for (int64_t t : ids) { const int32_t t32 = (int32_t) t; extra_sources_append(&t32, 1); }\n"
+        "            }",
+        "generate.cpp: feed extra draft sources in serve loop when registered",
+    )
+    patch_once(
+        gen_cpp,
+        "int ssrc = -1;\n                            const int nt = chain_tail(sfx, sbuf.data(), 0, ctail);",
+        "                    if (o.suffix_draft > 0 && !first_window) {\n"
+        "                        const int k = sfx.propose(S_look - 1, sbuf.data());\n"
+        "                        sfx_match = sfx.last_match();",
+        "                    if (o.suffix_draft > 0 && !first_window) {\n"
+        "                        int k = 0;\n"
+        "                        if (extra_src_on) {\n"
+        "                            int ssrc = -1;\n"
+        "                            const int nt = chain_tail(sfx, sbuf.data(), 0, ctail);\n"
+        "                            k = strata::spec::propose_from_sources(lookup_src, ctail.data(), nt, 0, S_look - 1,\n"
+        "                                                                   std::max(1, o.suffix_draft), sbuf.data(), &sfx_match, &ssrc);\n"
+        "                        } else {\n"
+        "                            k = sfx.propose(S_look - 1, sbuf.data());\n"
+        "                            sfx_match = sfx.last_match();\n"
+        "                        }",
+        "generate.cpp: consult extra draft sources in default suffix_draft lookup",
+    )
+    patch_once(
+        gen_cpp,
+        "if ((o.lookup_chain > 0 || extra_src_on) && !first_window && !from_sfx && T < S_look)",
+        "                if (o.lookup_chain > 0 && !first_window && !from_sfx && T < S) {\n"
+        "                    int csrc = -1;\n"
+        "                    const int nt = chain_tail(sfx, drafts.data(), T - 1, ctail);\n"
+        "                    chain_n = strata::spec::propose_from_sources(lookup_src, ctail.data(), nt, T - 1,\n"
+        "                                                                 std::min(o.lookup_chain, S_look - T), o.lookup_chain_min,\n"
+        "                                                                 cbuf.data(), &cm, &csrc);",
+        "                if ((o.lookup_chain > 0 || extra_src_on) && !first_window && !from_sfx && T < S_look) {\n"
+        "                    int csrc = -1;\n"
+        "                    const int nt = chain_tail(sfx, drafts.data(), T - 1, ctail);\n"
+        "                    const int max_ch = o.lookup_chain > 0 ? o.lookup_chain : (S_look - T);\n"
+        "                    const int min_ch = o.lookup_chain > 0 ? o.lookup_chain_min : 3;\n"
+        "                    chain_n = strata::spec::propose_from_sources(lookup_src, ctail.data(), nt, T - 1,\n"
+        "                                                                 std::min(max_ch, S_look - T), min_ch,\n"
+        "                                                                 cbuf.data(), &cm, &csrc);",
+        "generate.cpp: allow extra draft sources to chain onto MTP windows",
+    )
+    patch_once(
+        gen_cpp,
+        "if (extra_src_on && !merged) extra_sources_observe(",
         "                // the window's first a + 1 tokens are in the session now (the last output is not: it is next x)\n"
         "                for (int i = 0; i <= a; ++i) consumed.push_back(window[(size_t) i]);",
-        "                if (o.lookup_chain > 0 && !merged) extra_sources_observe(window.data(), outv.data(), T, a);\n"
+        "                if (extra_src_on && !merged) extra_sources_observe(window.data(), outv.data(), T, a);\n"
         "                // the window's first a + 1 tokens are in the session now (the last output is not: it is next x)\n"
         "                for (int i = 0; i <= a; ++i) consumed.push_back(window[(size_t) i]);",
         "generate.cpp: observe_window hook in serve decode loop",
     )
     patch_once(
         gen_cpp,
-        "if (o.lookup_chain > 0) extra_sources_observe(",
+        "if (extra_src_on) extra_sources_append(&outv[(size_t) i], 1);",
+        "                    if (sfx_on) sfx.append(outv[(size_t) i]);\n"
+        "                    if (o.lookup_chain > 0) extra_sources_append(&outv[(size_t) i], 1);",
+        "                    if (sfx_on) sfx.append(outv[(size_t) i]);\n"
+        "                    if (extra_src_on) extra_sources_append(&outv[(size_t) i], 1);",
+        "generate.cpp: append committed tokens to extra sources in serve loop",
+    )
+    patch_once(
+        gen_cpp,
+        "if (o.lookup_chain > 0 || !strata::spec::extra_draft_sources().empty()) extra_sources_observe(",
         "            int a = 0;\n"
         "            while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;\n"
         "            const bool initial_round = first_window;   // a single-row window: no proposal to learn from",
         "            int a = 0;\n"
         "            while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;\n"
-        "            if (o.lookup_chain > 0) extra_sources_observe(window.data(), outv.data(), T, a);\n"
+        "            if (o.lookup_chain > 0 || !strata::spec::extra_draft_sources().empty()) extra_sources_observe(window.data(), outv.data(), T, a);\n"
         "            const bool initial_round = first_window;   // a single-row window: no proposal to learn from",
         "generate.cpp: observe_window hook in solo generate loop",
     )

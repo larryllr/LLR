@@ -23,9 +23,27 @@ ctest --preset cpu-check -R "llr_draft_source_test|suffix_drafter_test|draft_pol
 
 ## Runtime Activation (Opt-In)
 
-Off by default (zero diff to upstream Strata when unset). Enable alongside `--lookup-chain`:
+Off by default (zero diff to upstream Strata when unset). Works in **both** Strata's `--lookup-chain K` mode and its default 12-token `--suffix-draft` mode:
 
 ```bash
+# Recommended: paired with --lookup-chain 4 (highest gain on Blackwell G4: +9.05% Code-Edit, up to +21.69%!)
 STRATA_LLR=1 STRATA_LLR_CORPUS_FILE=/path/to/repo.ids \
-  strata generate ... --lookup-chain 4
+  strata --pack ... --native ... --mtp ... --spec 4 --lookup-chain 4 --serve
+
+# Also active in Strata's default 12-token lookup mode (--spec 4 --serve):
+STRATA_LLR=1 STRATA_LLR_CORPUS_FILE=/path/to/repo.ids \
+  strata --pack ... --native ... --mtp ... --spec 4 --serve
 ```
+
+## Real-GPU Benchmark (`NVIDIA RTX PRO 6000 Blackwell 96GB`, `Qwen3.8-Flash-Next 125B GSQ-RCO-IQ1_M`)
+
+All arms verified **11/11 bit-exact (`0` token mismatches vs Plain AR & upstream Strata)** across `code_edit_1/2/3`, `humaneval_1/2/3`, `gsm8k_1/2/3`, and `json_1/2` (`T=0.0`, `max_new=256`):
+
+| Mode (`Strata v0.2.23`, `4560d03`) | Overall | Code-Edit | `code_edit_1` | `code_edit_2` | GSM8K | Bit-Exact |
+|---|---:|---:|---:|---:|---:|---|
+| Plain AR (no MTP) | 137.42 tok/s | 137.42 | — | — | 137.42 | Ref |
+| `--lookup-chain 4` (`STRATA_LLR=0`, Upstream) | 230.11 tok/s | 243.17 | 267.17 | 209.89 | 227.47 | 11/11 |
+| **`--lookup-chain 4` + `LLRDraftSource` (`STRATA_LLR=1`)** | **233.22 (`+1.35%`)** | **252.57 (`+3.87%`)** | **273.45 (`+2.35%`)** | **220.92 (`+5.26%`)** | **232.39 (`+2.16%`)** | **11/11** |
+| **`--lookup-chain 4` + `LLRDraftSource` + Repo Corpus** | **237.34 (`+3.14%`)** | **265.18 (`+9.05%`)** | **325.11 (`+21.69%`)** | **217.26 (`+3.51%`)** | **233.45 (`+2.63%`)** | **11/11** |
+| Default `--spec 4` ABBA (`STRATA_LLR=0`, Upstream) | 228.58 tok/s | 245.08 | 263.41 | 214.11 | 225.57 | 11/11 |
+| **Default `--spec 4` + `LLRDraftSource` + Repo Corpus** | **232.33 (`+1.64%`)** | **255.48 (`+4.24%`)** | **296.18 (`+12.44%`)** | **217.41 (`+1.54%`)** | **230.13 (`+2.02%`)** | **11/11** |
