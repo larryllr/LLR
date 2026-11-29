@@ -1,0 +1,278 @@
+"""Unit tests for One-Click SGLang 2D-Tree LLR plugin and CLI."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import torch
+
+from llr.plugins.sglang_cli import build_sglang_launch_args
+from llr.plugins.sglang_plugin import (
+    build_sglang_verify_tensors,
+    draft_tree_to_sglang_arrays,
+    install_sglang_llr_hook,
+    sglang_arrays_to_draft_tree,
+)
+from llr.tree import DraftTree
+
+
+def test_draft_tree_sglang_roundtrip_and_mask_invariants() -> None:
+    tree = DraftTree(10)
+    c1 = tree.add_child(0, 20, lineage="suffix")
+    c2 = tree.add_child(0, 30, lineage="draft")
+    c1_1 = tree.add_child(c1, 21, lineage="suffix")
+    tree.add_child(c1_1, 22, lineage="suffix")
+    tree.add_child(c2, 31, lineage="draft")
+
+    D = 12
+    tokens, depths, nt, ns, anc, max_d = draft_tree_to_sglang_arrays(tree, D)
+    assert len(tokens) == D
+    assert max_d == 3
+    assert depths[0] == 0
+    assert tokens[0] == 10
+    # Node 3 (token 21) has ancestors {0, 1, 3}
+    assert anc[3, 0] and anc[3, 1] and anc[3, 3] and (not anc[3, 2])
+    # Node 5 (token 31) has ancestors {0, 2, 5}
+    assert anc[5, 0] and anc[5, 2] and anc[5, 5] and (not anc[5, 1])
+    # Padding nodes [6..11] attend to root + self only and are unlinked
+    for p in range(6, D):
+        assert anc[p, 0] and anc[p, p]
+        assert nt[p] == -1 and ns[p] == -1
+
+    rebuilt = sglang_arrays_to_draft_tree(tokens, nt, ns, max_nodes=D)
+    assert len(rebuilt.nodes) == len(tree.nodes)
+    # BFS reconstruction preserves the exact set of root-to-node token paths
+    def _all_paths(tr: DraftTree) -> set[tuple[int, ...]]:
+        out: set[tuple[int, ...]] = set()
+        for i in range(len(tr.nodes)):
+            path: list[int] = []
+            cur = i
+            while cur >= 0:
+                path.append(tr.nodes[cur].token_id)
+                cur = tr.nodes[cur].parent_idx
+            out.add(tuple(reversed(path)))
+        return out
+
+    assert _all_paths(rebuilt) == _all_paths(tree)
+    # BFS depth monotonicity
+    assert [n.depth for n in rebuilt.nodes] == sorted(n.depth for n in rebuilt.nodes)
+
+
+def test_build_sglang_verify_tensors_full_and_qlen_modes() -> None:
+    t0 = DraftTree(100)
+    a = t0.add_child(0, 101, lineage="draft")
+    t0.add_child(a, 102, lineage="draft")
+    t1 = DraftTree(200)
+    t1.add_child(0, 201, lineage="draft")
+
+    D = 8
+    seq_lens = [10, 14]
+    packed_full = build_sglang_verify_tensors([t0, t1], seq_lens, D, "cpu", mask_mode=0)
+    assert packed_full["draft_token"].shape == (2 * D,)
+    assert packed_full["positions"].shape == (2 * D,)
+    assert packed_full["retrive_index"].shape == (2, D)
+    assert packed_full["custom_mask"].shape == ((10 + D) * D + (14 + D) * D,)
+    assert packed_full["max_depth"] == 2
+    # Check prefix columns are all True
+    m0 = packed_full["custom_mask"][: (10 + D) * D].view(D, 10 + D)
+    assert bool(m0[:, :10].all())
+    assert bool(m0[2, 10 + 0] and m0[2, 10 + 1] and m0[2, 10 + 2])
+    assert not bool(m0[1, 10 + 2])
+
+    packed_qlen = build_sglang_verify_tensors([t0, t1], seq_lens, D, "cpu", mask_mode=1)
+    assert packed_qlen["custom_mask"].shape == (2 * D * D,)
+
+
+class _MockForwardMode:
+    def __init__(self, idle: bool = False) -> None:
+        self._idle = idle
+
+    def is_idle(self) -> bool:
+        return self._idle
+
+
+class _MockReq:
+    def __init__(self, rid: str, origin_input_ids: list[int], output_ids: list[int]) -> None:
+        self.rid = rid
+        self.origin_input_ids = list(origin_input_ids)
+        self.output_ids = list(output_ids)
+        self.decode_batch_idx = 0
+        self._finished = False
+
+    def finished(self) -> bool:
+        return self._finished
+
+
+class _MockEagleWorker:
+    def __init__(self, steps: int = 5, topk: int = 4, draft_tokens: int = 24) -> None:
+        self.speculative_num_steps = steps
+        self.topk = topk
+        self.speculative_num_draft_tokens = draft_tokens
+        self.cuda_graph_runner_for_draft_extend = object()
+        self.orig_draft_calls = 0
+        self.extend_seen_steps: list[int] = []
+        self.extend_seen_cg: list[bool] = []
+
+    def forward_target_extend(self, batch: Any) -> Any:
+        return "extend_ok"
+
+    def draft(self, batch: Any) -> Any:
+        self.orig_draft_calls += 1
+        bs = len(batch.reqs)
+        D = self.speculative_num_draft_tokens
+        trees = []
+        for i in range(bs):
+            rtok = int(batch.spec_info.verified_id[i].item())
+            tr = DraftTree(rtok)
+            cur = 0
+            for k in range(1, self.speculative_num_steps + 1):
+                cur = tr.add_child(cur, 900 + k, lineage="draft")
+            trees.append(tr)
+        packed = build_sglang_verify_tensors(trees, batch.seq_lens_cpu.tolist(), D, "cpu")
+        return SimpleNamespace(
+            draft_token=packed["draft_token"],
+            custom_mask=packed["custom_mask"],
+            positions=packed["positions"],
+            retrive_index=packed["retrive_index"],
+            retrive_next_token=packed["retrive_next_token"],
+            retrive_next_sibling=packed["retrive_next_sibling"],
+            spec_steps=self.speculative_num_steps,
+            topk=self.topk,
+            draft_token_num=D,
+            seq_lens_sum=packed["seq_lens_sum"],
+            seq_lens_cpu=batch.seq_lens_cpu,
+            verify=self._spec_verify,
+        )
+
+    def _spec_verify(self, batch: Any, logits_output: Any) -> Any:
+        # Simulate accepting 9 draft tokens + 1 bonus token (deep accept > 5!)
+        bs = len(batch.reqs)
+        D = self.speculative_num_draft_tokens
+        cand = batch.spec_info.draft_token.reshape(bs, D)
+        acc_len = min(9, int(batch.spec_info.spec_steps))
+        emitted = list(cand[0, 1 : 1 + acc_len].tolist()) + [777]
+        return SimpleNamespace(
+            verified_id=torch.tensor(emitted, dtype=torch.long),
+            accept_length_per_req_cpu=[acc_len],
+            accepted_indices=torch.arange(acc_len + 1, dtype=torch.int32),
+        )
+
+    def verify(self, batch: Any, spec_info: Any) -> tuple[Any, Any, Any, bool]:
+        batch.spec_info = spec_info
+        D = self.speculative_num_draft_tokens
+        V = 1024
+        logits = torch.zeros((len(batch.reqs) * D, V), dtype=torch.float32)
+        logits[:, 777] = 5.0
+        logits_output = SimpleNamespace(next_token_logits=logits)
+        vout = spec_info.verify(batch, logits_output)
+        return logits_output, vout, None, True
+
+    def forward_draft_extend_after_decode(self, batch: Any) -> None:
+        self.extend_seen_steps.append(self.speculative_num_steps)
+        self.extend_seen_cg.append(self.cuda_graph_runner_for_draft_extend is not None)
+
+    def clear_cache_pool(self) -> None:
+        pass
+
+
+def test_sglang_2d_fastpath_bypass_and_deep_extend_safety() -> None:
+    worker = _MockEagleWorker(steps=5, topk=4, draft_tokens=24)
+    hook = install_sglang_llr_hook(worker, max_fastpath_depth=16)
+    assert hook.controller is not None
+
+    # Prompt contains a repeated 18-token verbatim code sequence [10..27], ending with [10, 11, 12, 13]
+    span = list(range(10, 28))
+    prompt = span + [50, 51, 10, 11, 12]
+    req = _MockReq("req-1", prompt, [13])
+
+    ext_batch = SimpleNamespace(reqs=[req])
+    worker.forward_target_extend(ext_batch)
+
+    dec_batch = SimpleNamespace(
+        reqs=[req],
+        forward_mode=_MockForwardMode(idle=False),
+        sampling_info=SimpleNamespace(is_all_greedy=True, penalizer_orchestrator=None),
+        has_grammar=False,
+        spec_info=SimpleNamespace(verified_id=torch.tensor([13], dtype=torch.long)),
+        seq_lens=torch.tensor([len(prompt)], dtype=torch.int32),
+        seq_lens_cpu=torch.tensor([len(prompt)], dtype=torch.int32),
+    )
+
+    verify_in = worker.draft(dec_batch)
+    # Full Fast-Path bypass skipped EAGLE-3 completely (0 draft calls!)
+    assert worker.orig_draft_calls == 0
+    assert hook.controller.stats["fast_path_full_skips"] == 1
+    # Deep 2D tree exceeded base_steps=5 and bumped spec_steps cleanly!
+    assert verify_in.spec_steps >= 10
+    assert verify_in.draft_token.shape == (24,)
+    assert int(verify_in.draft_token[0]) == 13
+    assert int(verify_in.draft_token[1]) == 14
+    assert int(verify_in.draft_token[2]) == 15
+
+    # Run verify + deep-accept forward_draft_extend_after_decode
+    verify_in.verify = worker._spec_verify
+    _, vout, _, _ = worker.verify(dec_batch, verify_in)
+    assert hook.controller.stats["harvested_steps"] == 1
+
+    # Simulate deep accept (acc_len = 9 > base_steps = 5): must temporarily disable draft_extend CG
+    # and bump speculative_num_steps=9, then restore both cleanly!
+    dec_batch.spec_info = SimpleNamespace(accept_length_cpu=vout.accept_length_per_req_cpu)
+    worker.forward_draft_extend_after_decode(dec_batch)
+    assert worker.extend_seen_steps == [9]
+    assert worker.extend_seen_cg == [False]
+    assert worker.speculative_num_steps == 5
+    assert worker.cuda_graph_runner_for_draft_extend is not None
+    assert hook.controller.stats["deep_extend_steps"] == 1
+
+    # Clean uninstall restores original methods
+    hook.uninstall()
+    assert not hasattr(worker, "llr_controller")
+
+
+def test_sglang_cli_default_flags_and_user_overrides() -> None:
+    llr_args, fwd = build_sglang_launch_args(
+        ["--model-path", "Qwen/Qwen3-8B", "--speculative-draft-model-path", "Tengyunw/qwen3_8b_eagle3"]
+    )
+    assert llr_args.llr_max_fp_depth == 24
+    assert "--speculative-algorithm" in fwd and "EAGLE3" in fwd
+    assert "--speculative-num-draft-tokens" in fwd and "48" in fwd
+    assert "--disable-overlap-schedule" in fwd
+
+    _, fwd2 = build_sglang_launch_args(
+        ["--model-path", "Qwen/Qwen3-8B", "--speculative-num-draft-tokens", "32"]
+    )
+    assert fwd2.count("--speculative-num-draft-tokens") == 1
+    assert "32" in fwd2
+
+
+def test_sglang_2d_graft_alongside_eagle3_preserves_core_and_adds_suffix() -> None:
+    worker = _MockEagleWorker(steps=4, topk=4, draft_tokens=20)
+    hook = install_sglang_llr_hook(worker, max_fastpath_depth=16)
+    assert hook.controller is not None
+
+    # Prompt contains [500, 501, 502, 503, 504, 505] -> 2-token suffix match on [500, 501]
+    # (too short for Fast-Path min_match=4, so EAGLE-3 runs AND LLR grafts the suffix alongside!)
+    prompt = [500, 501, 502, 503, 504, 505, 600, 601, 500]
+    req = _MockReq("req-graft", prompt, [501])
+    worker.forward_target_extend(SimpleNamespace(reqs=[req]))
+
+    dec_batch = SimpleNamespace(
+        reqs=[req],
+        forward_mode=_MockForwardMode(idle=False),
+        sampling_info=SimpleNamespace(is_all_greedy=True, penalizer_orchestrator=None),
+        has_grammar=False,
+        spec_info=SimpleNamespace(verified_id=torch.tensor([501], dtype=torch.long)),
+        seq_lens=torch.tensor([len(prompt)], dtype=torch.int32),
+        seq_lens_cpu=torch.tensor([len(prompt)], dtype=torch.int32),
+    )
+
+    verify_in = worker.draft(dec_batch)
+    # EAGLE-3 DID run (not Fast-Path), AND LLR grafted [502, 503, 504, 505] alongside EAGLE's [901..904]!
+    assert worker.orig_draft_calls == 1
+    assert hook.controller.stats["grafted_steps"] == 1
+    toks = set(int(x) for x in verify_in.draft_token.tolist())
+    assert 901 in toks and 902 in toks  # EAGLE-3 core preserved!
+    assert 502 in toks and 503 in toks and 504 in toks  # LLR suffix grafted alongside!
+    hook.uninstall()

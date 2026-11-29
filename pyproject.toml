@@ -57,6 +57,7 @@ dev = [
 [project.scripts]
 llr-index-repo = "llr.plugins.repo_indexer:cli_main"
 llr-serve = "llr.server:cli_main"
+llr-sglang-serve = "llr.plugins.sglang_cli:cli_main"
 
 [project.entry-points."vllm.general_plugins"]
 llr = "llr.plugins.vllm_plugin:register"
@@ -71,6 +72,7 @@ include = ["llr*"]
 
 [tool.setuptools.package-data]
 "llr.fast_cpu" = ["*.cpp"]
+"llr.plugins" = ["_sglang_autoload/*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
