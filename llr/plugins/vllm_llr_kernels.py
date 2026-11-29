@@ -584,9 +584,14 @@ if HAS_TRITON:
 
         is_strong_suffix = (s_valid > 0) & (l_len >= 2)
         if HAS_CORPUS:
-            d0_cur = tl.load(drafts_ptr + b * K)
-            loc0 = tl.load(row + l_pos, mask=(l_len == 1) & (l_pos < seq_len), other=-2).to(tl.int64)
-            corpus_won = (s_valid > 0) & ((l_len == 0) | (d0_cur != loc0))
+            local_mismatch = tl.zeros((), tl.int32)
+            for k in tl.static_range(4):
+                if (k < s_valid) & (l_len == 1) & (l_pos + k < seq_len):
+                    dk_cur = tl.load(drafts_ptr + b * K + k)
+                    lk = tl.load(row + l_pos + k).to(tl.int64)
+                    if dk_cur != lk:
+                        local_mismatch = tl.full((), 1, tl.int32)
+            corpus_won = (s_valid > 0) & ((l_len == 0) | (local_mismatch != 0))
             is_strong_suffix = is_strong_suffix | corpus_won
 
         # Live single-step counterfactual spine check.
@@ -595,17 +600,19 @@ if HAS_TRITON:
         s_anchor = tl.load(spine_anchor_ptr + req).to(tl.int64)
         spine_ok = ENABLE_REGRAFT & (s_kind > 0) & (s_len > 0) & (s_anchor == last_tok)
 
-        # Rolling rejected-tail re-anchor check (matches last_tok anywhere inside recent rejected tail).
+        # Rolling rejected-tail re-anchor check: require exact 2-token alignment
+        # (prev_tok, last_tok) so common single punctuation tokens never false-fire.
         rt_hit_pos = tl.zeros((), tl.int64) - 1
         rt_len = tl.load(rtail_len_ptr + req).to(tl.int64)
         rt_age = tl.load(rtail_age_ptr + req)
         rt_stride = K + 1
-        if ENABLE_REGRAFT & (not is_strong_suffix) & (rt_age <= MAX_RTAIL_AGE) & (rt_len >= 2):
-            for m in tl.static_range(K):
-                if (m + 1 < rt_len) & (rt_hit_pos < 0):
-                    rtok = tl.load(rtail_toks_ptr + req * rt_stride + m)
-                    if rtok == last_tok:
-                        rt_hit_pos = tl.full((), m, tl.int64)
+        if ENABLE_REGRAFT & (not is_strong_suffix) & (rt_age <= MAX_RTAIL_AGE) & (rt_len >= 3) & (prev_tok >= 0):
+            for m in tl.static_range(K - 1):
+                if (m + 2 < rt_len) & (rt_hit_pos < 0):
+                    r0 = tl.load(rtail_toks_ptr + req * rt_stride + m)
+                    r1 = tl.load(rtail_toks_ptr + req * rt_stride + m + 1)
+                    if (r0 == prev_tok) & (r1 == last_tok):
+                        rt_hit_pos = tl.full((), m + 1, tl.int64)
 
         # Probe 3-Gram bank on (prev_tok, last_tok) (2-token match beats 1-token suffix).
         bank3_hit = tl.zeros((), tl.int64) - 1

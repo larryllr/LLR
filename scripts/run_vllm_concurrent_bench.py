@@ -357,6 +357,23 @@ def _format_prompts(items: list[dict[str, str]], model_id: str, use_chat_templat
     return out
 
 
+def _worker_reset_speculator(worker: Any) -> bool:
+    mr = getattr(worker, "model_runner", None)
+    spec = getattr(mr, "speculator", None) if mr is not None else None
+    if spec is not None and hasattr(spec, "reset_state"):
+        spec.reset_state()
+        return True
+    return False
+
+
+def _worker_get_llr_stats(worker: Any) -> dict[str, int] | None:
+    mr = getattr(worker, "model_runner", None)
+    spec = getattr(mr, "speculator", None) if mr is not None else None
+    if spec is not None and hasattr(spec, "get_llr_stats"):
+        return spec.get_llr_stats()
+    return None
+
+
 def _run_engine_benchmark(
     *,
     mode_name: str,
@@ -400,6 +417,16 @@ def _run_engine_benchmark(
     saved_tokens_b4: list[list[int]] = []
 
     for B in batch_sizes:
+        # Reset speculator cross-request corpus/bank before EVERY B sweep so B=4,8,16
+        # never memorize outputs from B=1 (100% clean cold-corpus continuous batching!).
+        reset_ok = False
+        if spec_cfg is not None:
+            try:
+                res_flags = llm.collective_rpc(_worker_reset_speculator)
+                reset_ok = any(bool(x) for x in (res_flags or []))
+            except Exception as e:
+                print(f"  [warn] speculator reset_state RPC skipped: {e}", flush=True)
+
         # Build waves of size B covering all len(formatted_prompts) prompts
         waves = [
             formatted_prompts[i : i + B]
@@ -482,6 +509,14 @@ def _run_engine_benchmark(
             "num_drafts": 0.0, "num_draft_tokens": 0.0, "num_accepted_tokens": 0.0,
             "tau": 1.0, "token_accept_rate": 0.0, "accepted_per_pos": {},
         }
+        llr_gpu_stats = None
+        if mode_name in ("llr", "llr_eagle3"):
+            try:
+                st_list = llm.collective_rpc(_worker_get_llr_stats)
+                if st_list and isinstance(st_list[0], dict):
+                    llr_gpu_stats = st_list[0]
+            except Exception:
+                pass
 
         if B == 1:
             saved_tokens_b1 = all_tok_seqs
@@ -500,6 +535,7 @@ def _run_engine_benchmark(
         }
         by_batch[str(B)] = {
             "batch_size": B,
+            "cold_corpus_reset": reset_ok,
             "num_requests": len(formatted_prompts),
             "num_waves": len(waves),
             "total_tokens": total_tokens,
@@ -513,13 +549,15 @@ def _run_engine_benchmark(
             "e2e_p50_ms": round(_percentile(e2e_ms_all, 50), 2),
             "e2e_p95_ms": round(_percentile(e2e_ms_all, 95), 2),
             "spec_metrics": spec_diff,
+            "llr_gpu_stats": llr_gpu_stats,
             "domain_breakdown_b1": per_dom_summary if B == 1 else None,
             "waves": wave_records,
         }
         print(
-            f"  [{mode_name}] B={B:2d}: agg={agg_tps:7.1f} tok/s | tau={spec_diff['tau']:.3f} | "
+            f"  [{mode_name}] B={B:2d} (reset={reset_ok}): agg={agg_tps:7.1f} tok/s | tau={spec_diff['tau']:.3f} | "
             f"TTFT_p50={by_batch[str(B)]['ttft_p50_ms']}ms | E2E_p95={by_batch[str(B)]['e2e_p95_ms']:.1f}ms | "
-            f"wall={total_wall_s:.2f}s (toks={total_tokens})",
+            f"wall={total_wall_s:.2f}s (toks={total_tokens})"
+            + (f" | llr={llr_gpu_stats}" if llr_gpu_stats else ""),
             flush=True,
         )
 
@@ -581,6 +619,7 @@ def main() -> int:
     args = parser.parse_args()
 
     os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
+    os.environ.setdefault("VLLM_ALLOW_INSECURE_SERIALIZATION", "1")
 
     import vllm
     import triton
