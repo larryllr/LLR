@@ -1413,7 +1413,7 @@ class LLREngine:
 
         # Iterative Global-Priority Best-First Parallel Expansion
         for step in range(1, max_depth):
-            if not unexpanded or len(tree) >= max_nodes:
+            if not unexpanded or tree.virtual_nodes >= max_nodes:
                 break
             unexpanded.sort(key=lambda item: item[0], reverse=True)
             best_prob = unexpanded[0][0]
@@ -1704,7 +1704,7 @@ class LLREngine:
 
         # Iterative Global-Priority Best-First Parallel Expansion in 1-layer EAGLE-3 (~1.8-2.3 ms/step!)
         for step in range(1, max_depth):
-            if not unexpanded or len(tree) >= max_nodes:
+            if not unexpanded or tree.virtual_nodes >= max_nodes:
                 break
             unexpanded.sort(key=lambda item: item[0], reverse=True)
             best_prob = unexpanded[0][0]

@@ -216,6 +216,7 @@ def cli_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--eagle3", default="", help="Optional EAGLE-3 draft model ID (omit for Zero-Draft mode)")
     parser.add_argument("--quant", choices=("bf16", "fp8", "int4"), default="bf16", help="Zero-dependency target quantization")
     parser.add_argument("--fuse-ops", action="store_true", default=True, help="Fuse Target RMSNorm + GateUp SwiGLU")
+    parser.add_argument("--max-cache-len", type=int, default=2048, help="Static KV cache capacity for CUDA Graphs")
     parser.add_argument("--repo", default="", help="Optional workspace/repo path to pre-index into Tier-2 corpus")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
@@ -229,7 +230,9 @@ def cli_main(argv: list[str] | None = None) -> int:
     from .target_opt import optimize_target_model_lossless
 
     tok = AutoTokenizer.from_pretrained(args.model)
-    model = AutoModelForCausalLM.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda").eval()
+    # Stage FP8/INT4 quantization on CPU first so 8B models never spike to ~15 GiB BF16 on 12 GiB GPUs.
+    load_dev = "cpu" if args.quant in ("fp8", "int4") else "cuda"
+    model = AutoModelForCausalLM.from_pretrained(args.model, dtype=torch.bfloat16, device_map=load_dev).eval()
     if args.fuse_ops:
         opt_sum = optimize_target_model_lossless(model)
         print(f"[llr-serve] Fused {opt_sum.rms_norms_fused} RMSNorm + {opt_sum.mlps_fused} SwiGLU MLP layers", flush=True)
@@ -239,8 +242,18 @@ def cli_main(argv: list[str] | None = None) -> int:
     elif args.quant == "int4":
         q = quantize_target_int4_triton(model, group_size=128, quantize_lm_head_fp8=True)
         print(f"[llr-serve] W4A16+FP8Head quantized {q.layers_quantized} layers ({q.compression_ratio:.2f}x)", flush=True)
+    if load_dev != "cuda" and torch.cuda.is_available():
+        model = model.to("cuda")
+        torch.cuda.empty_cache()
 
-    target_be = HFModelBackend(model, tok, use_cuda_graph=True, use_tree_cuda_graph=True, use_triton_tree_attn=True)
+    target_be = HFModelBackend(
+        model,
+        tok,
+        use_cuda_graph=True,
+        use_tree_cuda_graph=True,
+        use_triton_tree_attn=True,
+        max_cache_len=int(args.max_cache_len),
+    )
     draft_be = None
     if args.eagle3:
         target_be.enable_eagle3_aux_capture()

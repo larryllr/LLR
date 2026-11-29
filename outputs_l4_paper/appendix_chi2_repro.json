@@ -113,6 +113,22 @@
         "sub_accepted": 1659,
         "ins_accepted": 5925
       }
+    },
+    "counterexample_4_beam_overlay_chronological": {
+      "observed": [
+        5039,
+        2478,
+        2483
+      ],
+      "expected": [
+        5000.0,
+        2500.0,
+        2500.0
+      ],
+      "chi2": 0.6134,
+      "p_value": 0.7359,
+      "rs_events": 292,
+      "admission_drops": 0
     }
   },
   "six_regimes": [

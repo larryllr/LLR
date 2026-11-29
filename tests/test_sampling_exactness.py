@@ -665,3 +665,88 @@ def test_six_regime_full_pipeline_chi2_audit() -> None:
             assert int(acc[lin]) > 0, f"Lineage {lin} never accepted in {row['regime']}: {acc}"
         assert float(row["p_value"]) > 0.01, f"Regime {row['regime']} failed: {row}"
         assert float(row["tvd"]) < 0.035, f"Regime {row['regime']} high TVD: {row}"
+
+
+def test_gpt_beam_overlay_chronological_exact() -> None:
+    """End-to-end LLREngine.generate regression for best-first draft + competing suffix (CE4).
+
+    When a competing deterministic suffix leaves tight residual budget, replaying regular
+    draft proposals in exact chronological generation order (``DraftTree.proposal_order``)
+    guarantees that admitting S's first child never depends on whether S's second draw is
+    high- or low-probability (previously biased when BFS merged R's later child ahead of S).
+    """
+    from llr import CallableModelBackend, CorpusSuffixIndex, LLREngine
+
+    rare, strong, high, low_first, low_second, suffix, p1, p2, root, eos = range(10)
+    prompt = [p1, p2]
+
+    def log_probs(masses: dict[int, float]) -> torch.Tensor:
+        probs = torch.zeros(10, dtype=torch.float32)
+        for tid, m in masses.items():
+            probs[tid] = m
+        return probs.log()
+
+    target_table = {
+        tuple(prompt): log_probs({root: 1.0}),
+        (*prompt, root): log_probs({strong: 1.0}),
+        (*prompt, root, strong): log_probs({high: 0.5, low_first: 0.25, low_second: 0.25}),
+    }
+    draft_table = {
+        (*prompt, root): log_probs({rare: 0.03, strong: 0.97}),
+        (*prompt, root, strong): log_probs({high: 0.56, low_first: 0.22, low_second: 0.22}),
+    }
+    default = log_probs({eos: 1.0})
+
+    class _RecTarget(CallableModelBackend):
+        def forward_tree(self, tree, cache, kv_len):  # type: ignore[override]
+            if kv_len == len(prompt):
+                self.verified_children_s = [
+                    tree.nodes[p.child_idx].token_id
+                    for nd in tree.nodes
+                    if nd.depth == 1 and nd.token_id == strong
+                    for p in nd.proposals
+                ]
+            return super().forward_tree(tree, cache, kv_len)
+
+    class _RecLLR(LLREngine):
+        def _draft_parallel_beam_tree(self, **kwargs):  # type: ignore[override]
+            tree, hist = super()._draft_parallel_beam_tree(**kwargs)
+            if len(kwargs["committed_prefix"]) == len(prompt):
+                self.root_order = [tree.nodes[p.child_idx].token_id for p in tree.nodes[0].proposals]
+                self.draft_children_s = [
+                    tree.nodes[p.child_idx].token_id
+                    for nd in tree.nodes
+                    if nd.depth == 1 and nd.token_id == strong
+                    for p in nd.proposals
+                ]
+            return tree, hist
+
+    target = _RecTarget(10, lambda pref: target_table.get(tuple(pref), default))
+    draft = CallableModelBackend(10, lambda pref: draft_table.get(tuple(pref), default))
+    cfg = LLRConfig.recommended(
+        temperature=1.0, max_tree_nodes=16, draft_max_nodes=16, draft_beam_width=3
+    )
+    cfg.draft_max_depth = 3
+    cfg.enable_adaptive_controller = False
+    cfg.enable_target_bank = False
+    cfg.enable_suffix_fast_path = False
+    cfg.suffix_max_continuation = 12
+    corpus = CorpusSuffixIndex()
+    corpus.add_sequence([*prompt, root] + [suffix] * 12)
+    engine = _RecLLR(target, draft, config=cfg)
+
+    rs_checked = 0
+    counts = np.zeros(3, dtype=np.int64)
+    for seed in range(2500):
+        res = engine.generate(prompt, max_new_tokens=20, eos_token_id=eos, seed=seed, corpus_index=corpus)
+        assert res.generated_ids[:2] == [root, strong]
+        tok3 = res.generated_ids[2]
+        assert tok3 in (high, low_first, low_second)
+        counts[tok3 - high] += 1
+        if engine.root_order == [rare, strong] and len(engine.draft_children_s) == 2:
+            rs_checked += 1
+            # First sampled child under S must ALWAYS be retained regardless of 2nd child!
+            assert target.verified_children_s == [engine.draft_children_s[0]]
+
+    assert rs_checked >= 20
+    _assert_chi2_match(counts, np.array([0.5, 0.25, 0.25], dtype=np.float64), alpha=0.005)

@@ -20,11 +20,10 @@ constexpr int S = 128;
 constexpr int RG = 4;
 constexpr int RPG = S / RG;   // 32 rows per thread
 
-// Exact 4-tap conv1d + SiLU over tree ancestor chain of node `t`:
-// predecessors along the branch are (p3 -> p2 -> p1 -> t), falling back to `hist[0..2]` before root.
+// Exact 4-tap conv1d + SiLU over tree ancestor chain of node `t` from per-thread register cache (`MAXT <= 16`).
 template <int MAXT>
-__device__ __forceinline__ float conv_silu_tree(const float (&hist)[3], const float (&w)[4],
-                                                const float (&xv)[MAXT], const int32_t (&parent)[kTreeMaxT], int t) {
+__device__ __forceinline__ float conv_silu_tree_reg(const float (&hist)[3], const float (&w)[4],
+                                                    const float (&x)[MAXT], const int32_t (&parent)[kTreeMaxT], int t) {
     const int p1 = parent[t];
     const int p2 = p1 >= 0 ? parent[p1] : -1;
     const int p3 = p2 >= 0 ? parent[p2] : -1;
@@ -36,17 +35,48 @@ __device__ __forceinline__ float conv_silu_tree(const float (&hist)[3], const fl
     } else if (p2 < 0) {
         v0 = hist[1];
         v1 = hist[2];
-        v2 = xv[p1];
+        v2 = x[p1];
     } else if (p3 < 0) {
         v0 = hist[2];
-        v1 = xv[p2];
-        v2 = xv[p1];
+        v1 = x[p2];
+        v2 = x[p1];
     } else {
-        v0 = xv[p3];
-        v1 = xv[p2];
-        v2 = xv[p1];
+        v0 = x[p3];
+        v1 = x[p2];
+        v2 = x[p1];
     }
-    const float x = xv[t];
+    const float sum = v0 * w[0] + v1 * w[1] + v2 * w[2] + x[t] * w[3];
+    return sum / (1.0f + __expf(-sum));
+}
+
+// Exact 4-tap conv1d + SiLU in-place over shared memory column (`MAXT == 32`): invoked in reverse DFS order
+// (`t = T-1` down to `0`). Since DFS guarantees `p3 < p2 < p1 < t`, ancestor slots still hold raw inputs,
+// eliminating 4x redundant global loads with zero register spills and zero extra SMEM.
+__device__ __forceinline__ float conv_silu_tree_smem_col(const float (&hist)[3], const float (&w)[4],
+                                                         const float* sm_col_base, int stride,
+                                                         const int32_t (&parent)[kTreeMaxT], int t) {
+    const int p1 = parent[t];
+    const int p2 = p1 >= 0 ? parent[p1] : -1;
+    const int p3 = p2 >= 0 ? parent[p2] : -1;
+    float v0, v1, v2;
+    if (p1 < 0) {
+        v0 = hist[0];
+        v1 = hist[1];
+        v2 = hist[2];
+    } else if (p2 < 0) {
+        v0 = hist[1];
+        v1 = hist[2];
+        v2 = sm_col_base[p1 * stride];
+    } else if (p3 < 0) {
+        v0 = hist[2];
+        v1 = sm_col_base[p2 * stride];
+        v2 = sm_col_base[p1 * stride];
+    } else {
+        v0 = sm_col_base[p3 * stride];
+        v1 = sm_col_base[p2 * stride];
+        v2 = sm_col_base[p1 * stride];
+    }
+    const float x = sm_col_base[t * stride];
     const float sum = v0 * w[0] + v1 * w[1] + v2 * w[2] + x * w[3];
     return sum / (1.0f + __expf(-sum));
 }
@@ -166,52 +196,85 @@ __device__ __forceinline__ void rec_tree_body(const DecRecArgs& a, int T, RecTre
     // Barrier ensures all warps finished reading sm.u.wab before recurrence reuses union as fork_ckpt.
     __syncthreads();
 
-    // 3. Load raw QKV projections for all T tree nodes
-    float xq[MAXT], xk[MAXT], xv[MAXT];
+    // 3-4. Exact tree-ancestor conv1d + SiLU + q/k L2 norm:
+    //   - MAXT <= 16: per-thread register cache + unrolled conv (matches linear dec_gdn_rec latency)
+    //   - MAXT == 32: single coalesced load into SMEM + reverse DFS in-place conv (4x fewer global loads, 0 spills)
+    if constexpr (MAXT <= 16) {
+        float xq[MAXT], xk[MAXT], xv[MAXT];
 #pragma unroll
-    for (int t = 0; t < MAXT; ++t) {
-        xq[t] = t < T ? a.qkv[(size_t) t * C + cq] : 0.0f;
-        xk[t] = t < T ? a.qkv[(size_t) t * C + ck] : 0.0f;
-        xv[t] = (t < T && rg == 1) ? a.qkv[(size_t) t * C + cv] : 0.0f;
-    }
-
-    // 4. Exact tree-ancestor conv1d + SiLU + q/k L2 norm
-    float yq[MAXT], yk[MAXT];
+        for (int t = 0; t < MAXT; ++t) {
+            if (t < T) {
+                xq[t] = a.qkv[(size_t) t * C + cq];
+                xk[t] = a.qkv[(size_t) t * C + ck];
+                if (rg == 1) xv[t] = a.qkv[(size_t) t * C + cv];
+            } else {
+                xq[t] = 0.0f;
+                xk[t] = 0.0f;
+                xv[t] = 0.0f;
+            }
+        }
 #pragma unroll
-    for (int t = 0; t < MAXT; ++t) {
-        if (t >= T) break;
-        yq[t] = conv_silu_tree<MAXT>(hq, wq, xq, sm.parent, t);
-        yk[t] = conv_silu_tree<MAXT>(hk, wk, xk, sm.parent, t);
-        float sq = yq[t] * yq[t], sk = yk[t] * yk[t];
-        for (int o = 16; o > 0; o >>= 1) {
-            sq += __shfl_xor_sync(0xffffffffu, sq, o);
-            sk += __shfl_xor_sync(0xffffffffu, sk, o);
+        for (int t = 0; t < MAXT; ++t) {
+            if (t >= T) break;
+            const float yq = conv_silu_tree_reg<MAXT>(hq, wq, xq, sm.parent, t);
+            const float yk = conv_silu_tree_reg<MAXT>(hk, wk, xk, sm.parent, t);
+            sm.qn[t][tid] = yq;
+            sm.kn[t][tid] = yk;
+            float sq = yq * yq, sk = yk * yk;
+            for (int o = 16; o > 0; o >>= 1) {
+                sq += __shfl_xor_sync(0xffffffffu, sq, o);
+                sk += __shfl_xor_sync(0xffffffffu, sk, o);
+            }
+            if (lane == 0) {
+                sm.part[0][t][rg] = sq;
+                sm.part[1][t][rg] = sk;
+            }
+            if (rg == 1) {
+                const float yv = conv_silu_tree_reg<MAXT>(hv, wv, xv, sm.parent, t);
+                sm.v[t][lane] = yv;
+                if (a.h) a.h[(size_t) t * C + cv] = yv;
+            }
         }
-        if (lane == 0) {
-            sm.part[0][t][rg] = sq;
-            sm.part[1][t][rg] = sk;
+    } else {
+        for (int t = 0; t < T; ++t) {
+            sm.qn[t][tid] = a.qkv[(size_t) t * C + cq];
+            sm.kn[t][tid] = a.qkv[(size_t) t * C + ck];
+            if (rg == 1) sm.v[t][lane] = a.qkv[(size_t) t * C + cv];
         }
-        if (rg == 1) {
-            const float yv = conv_silu_tree<MAXT>(hv, wv, xv, sm.parent, t);
-            sm.v[t][lane] = yv;
-            if (a.h) a.h[(size_t) t * C + cv] = yv;
+        for (int t = T - 1; t >= 0; --t) {
+            const float yq = conv_silu_tree_smem_col(hq, wq, &sm.qn[0][tid], S, sm.parent, t);
+            const float yk = conv_silu_tree_smem_col(hk, wk, &sm.kn[0][tid], S, sm.parent, t);
+            sm.qn[t][tid] = yq;
+            sm.kn[t][tid] = yk;
+            float sq = yq * yq, sk = yk * yk;
+            for (int o = 16; o > 0; o >>= 1) {
+                sq += __shfl_xor_sync(0xffffffffu, sq, o);
+                sk += __shfl_xor_sync(0xffffffffu, sk, o);
+            }
+            if (lane == 0) {
+                sm.part[0][t][rg] = sq;
+                sm.part[1][t][rg] = sk;
+            }
+            if (rg == 1) {
+                const float yv = conv_silu_tree_smem_col(hv, wv, &sm.v[0][lane], 32, sm.parent, t);
+                sm.v[t][lane] = yv;
+                if (a.h) a.h[(size_t) t * C + cv] = yv;
+            }
         }
     }
     __syncthreads();
 
     const bool write_qk = (rank == 0 && head < a.h_k);
-#pragma unroll
-    for (int t = 0; t < MAXT; ++t) {
-        if (t >= T) break;
+    for (int t = 0; t < T; ++t) {
         const float ssq = sm.part[0][t][0] + sm.part[0][t][1] + sm.part[0][t][2] + sm.part[0][t][3];
         const float ssk = sm.part[1][t][0] + sm.part[1][t][1] + sm.part[1][t][2] + sm.part[1][t][3];
-        yq[t] *= rsqrtf(ssq + a.eps);
-        yk[t] *= rsqrtf(ssk + a.eps);
-        sm.qn[t][tid] = yq[t];
-        sm.kn[t][tid] = yk[t];
+        const float yq = sm.qn[t][tid] * rsqrtf(ssq + a.eps);
+        const float yk = sm.kn[t][tid] * rsqrtf(ssk + a.eps);
+        sm.qn[t][tid] = yq;
+        sm.kn[t][tid] = yk;
         if (write_qk && a.h) {
-            a.h[(size_t) t * C + cq] = yq[t];
-            a.h[(size_t) t * C + ck] = yk[t];
+            a.h[(size_t) t * C + cq] = yq;
+            a.h[(size_t) t * C + ck] = yk;
         }
     }
     if (tid < T) {
@@ -395,53 +458,83 @@ __global__ void __cluster_dims__(4, 1, 1) __launch_bounds__(S) rec_tree_cluster_
     pdl_wait();
     asm volatile("barrier.cluster.wait.acquire.aligned;" ::: "memory");
 
-    // 3. Load raw QKV and Z gate projections for all T tree nodes
-    float xq[MAXT], xk[MAXT], xv[MAXT], zz[MAXT];
+    // 3-4. Exact tree-ancestor conv1d + SiLU + q/k L2 norm (register-cached for MAXT<=16, reverse-SMEM for MAXT==32)
+    if constexpr (MAXT <= 16) {
+        float xq[MAXT], xk[MAXT], xv[MAXT];
 #pragma unroll
-    for (int t = 0; t < MAXT; ++t) {
-        xq[t] = t < T ? a.qkv[(size_t) t * C + cq] : 0.0f;
-        xk[t] = t < T ? a.qkv[(size_t) t * C + ck] : 0.0f;
-        xv[t] = (t < T && rg == 1) ? a.qkv[(size_t) t * C + cv] : 0.0f;
-        zz[t] = (t < T && rg == 0) ? a.z[(size_t) t * value_dim + head * S + col] : 0.0f;
-    }
-
-    // 4. Exact tree-ancestor conv1d + SiLU + q/k L2 norm
-    float yq[MAXT], yk[MAXT];
+        for (int t = 0; t < MAXT; ++t) {
+            if (t < T) {
+                xq[t] = a.qkv[(size_t) t * C + cq];
+                xk[t] = a.qkv[(size_t) t * C + ck];
+                if (rg == 1) xv[t] = a.qkv[(size_t) t * C + cv];
+            } else {
+                xq[t] = 0.0f;
+                xk[t] = 0.0f;
+                xv[t] = 0.0f;
+            }
+        }
 #pragma unroll
-    for (int t = 0; t < MAXT; ++t) {
-        if (t >= T) break;
-        yq[t] = conv_silu_tree<MAXT>(hq, wq, xq, sm.parent, t);
-        yk[t] = conv_silu_tree<MAXT>(hk, wk, xk, sm.parent, t);
-        float sq = yq[t] * yq[t], sk = yk[t] * yk[t];
-        for (int o = 16; o > 0; o >>= 1) {
-            sq += __shfl_xor_sync(0xffffffffu, sq, o);
-            sk += __shfl_xor_sync(0xffffffffu, sk, o);
+        for (int t = 0; t < MAXT; ++t) {
+            if (t >= T) break;
+            const float yq = conv_silu_tree_reg<MAXT>(hq, wq, xq, sm.parent, t);
+            const float yk = conv_silu_tree_reg<MAXT>(hk, wk, xk, sm.parent, t);
+            sm.qn[t][tid] = yq;
+            sm.kn[t][tid] = yk;
+            float sq = yq * yq, sk = yk * yk;
+            for (int o = 16; o > 0; o >>= 1) {
+                sq += __shfl_xor_sync(0xffffffffu, sq, o);
+                sk += __shfl_xor_sync(0xffffffffu, sk, o);
+            }
+            if (lane == 0) {
+                sm.part[0][t][rg] = sq;
+                sm.part[1][t][rg] = sk;
+            }
+            if (rg == 1) {
+                const float yv = conv_silu_tree_reg<MAXT>(hv, wv, xv, sm.parent, t);
+                sm.v[t][lane] = yv;
+                if (a.h) a.h[(size_t) t * C + cv] = yv;
+            }
         }
-        if (lane == 0) {
-            sm.part[0][t][rg] = sq;
-            sm.part[1][t][rg] = sk;
+    } else {
+        for (int t = 0; t < T; ++t) {
+            sm.qn[t][tid] = a.qkv[(size_t) t * C + cq];
+            sm.kn[t][tid] = a.qkv[(size_t) t * C + ck];
+            if (rg == 1) sm.v[t][lane] = a.qkv[(size_t) t * C + cv];
         }
-        if (rg == 1) {
-            const float yv = conv_silu_tree<MAXT>(hv, wv, xv, sm.parent, t);
-            sm.v[t][lane] = yv;
-            if (a.h) a.h[(size_t) t * C + cv] = yv;
+        for (int t = T - 1; t >= 0; --t) {
+            const float yq = conv_silu_tree_smem_col(hq, wq, &sm.qn[0][tid], S, sm.parent, t);
+            const float yk = conv_silu_tree_smem_col(hk, wk, &sm.kn[0][tid], S, sm.parent, t);
+            sm.qn[t][tid] = yq;
+            sm.kn[t][tid] = yk;
+            float sq = yq * yq, sk = yk * yk;
+            for (int o = 16; o > 0; o >>= 1) {
+                sq += __shfl_xor_sync(0xffffffffu, sq, o);
+                sk += __shfl_xor_sync(0xffffffffu, sk, o);
+            }
+            if (lane == 0) {
+                sm.part[0][t][rg] = sq;
+                sm.part[1][t][rg] = sk;
+            }
+            if (rg == 1) {
+                const float yv = conv_silu_tree_smem_col(hv, wv, &sm.v[0][lane], 32, sm.parent, t);
+                sm.v[t][lane] = yv;
+                if (a.h) a.h[(size_t) t * C + cv] = yv;
+            }
         }
     }
     __syncthreads();
 
     const bool write_qk = (rank == 0 && head < a.h_k);
-#pragma unroll
-    for (int t = 0; t < MAXT; ++t) {
-        if (t >= T) break;
+    for (int t = 0; t < T; ++t) {
         const float ssq = sm.part[0][t][0] + sm.part[0][t][1] + sm.part[0][t][2] + sm.part[0][t][3];
         const float ssk = sm.part[1][t][0] + sm.part[1][t][1] + sm.part[1][t][2] + sm.part[1][t][3];
-        yq[t] *= rsqrtf(ssq + a.eps);
-        yk[t] *= rsqrtf(ssk + a.eps);
-        sm.qn[t][tid] = yq[t];
-        sm.kn[t][tid] = yk[t];
+        const float yq = sm.qn[t][tid] * rsqrtf(ssq + a.eps);
+        const float yk = sm.kn[t][tid] * rsqrtf(ssk + a.eps);
+        sm.qn[t][tid] = yq;
+        sm.kn[t][tid] = yk;
         if (write_qk && a.h) {
-            a.h[(size_t) t * C + cq] = yq[t];
-            a.h[(size_t) t * C + ck] = yk[t];
+            a.h[(size_t) t * C + cq] = yq;
+            a.h[(size_t) t * C + ck] = yk;
         }
     }
     if (tid < T) {
@@ -502,12 +595,10 @@ __global__ void __cluster_dims__(4, 1, 1) __launch_bounds__(S) rec_tree_cluster_
     }
     cluster.sync();
     if (rg == 0) {
-#pragma unroll
-        for (int t = 0; t < MAXT; ++t) {
-            if (t >= T) break;
+        for (int t = 0; t < T; ++t) {
             const float ss = sm.wsum[t][0] + sm.wsum[t][1] + sm.wsum[t][2] + sm.wsum[t][3];
             const float scale = rsqrtf(ss / (float) S + a.eps);
-            const float z = zz[t];
+            const float z = a.z[(size_t) t * value_dim + head * S + col];
             const float act = a.gate_act == GdnGate::Silu ? z / (1.0f + __expf(-z)) : 1.0f / (1.0f + __expf(-z));
             const float yv = sm.oc[t][lane] * scale * gam * act;
             if (a.y) a.y[(size_t) t * value_dim + head * S + col] = yv;
@@ -695,6 +786,77 @@ __global__ void __launch_bounds__(32 * RG) gdn_tree_commit_layers_kernel(
     }
 }
 
+// Wide multi-layer non-contiguous path commit (max_n in 17..32): streams k/v/g/b per step so register pressure stays low.
+__global__ void __launch_bounds__(32 * RG) gdn_tree_commit_layers_wide_kernel(
+    GdnCommitLayers a, const TreeCommitPath* __restrict__ path_dev, int conv_blocks) {
+    __shared__ int32_t nodes[kTreeMaxT];
+    __shared__ float sk[S];
+    __shared__ float red[RG][32];
+    const int col_local = threadIdx.x, rg = threadIdx.y;
+    const int tid = rg * 32 + col_local;
+    if (tid < kTreeMaxT) nodes[tid] = path_dev->nodes[tid];
+    const int n = min(path_dev->len, kTreeMaxT);
+    __syncthreads();
+    if (n <= 0) return;
+
+    const int per_state = a.h_v * (S / 32), per_layer = per_state + conv_blocks, total = per_layer * a.n_layers;
+    const int qk = S * a.h_k;
+    for (int i = blockIdx.x; i < total; i += gridDim.x) {
+        const int l = i / per_layer, j = i - l * per_layer;
+        if (j < per_state) {
+            const int head = j >> 2, cblk = j & 3;
+            const int col = cblk * 32 + col_local;
+            const int qh = head % a.h_k;
+            const float* hbuf = a.h + (size_t) l * a.h_stride;
+            const float* gate = a.gate + (size_t) l * a.gb_stride;
+            const float* beta = a.beta + (size_t) l * a.gb_stride;
+            float* base = a.state + (size_t) l * a.state_stride + ((size_t) (rg * RPG) * a.h_v + head) * S + col;
+            const size_t row_stride = (size_t) a.h_v * S;
+            float s[RPG];
+#pragma unroll
+            for (int r = 0; r < RPG; ++r) s[r] = base[r * row_stride];
+            for (int step = 0; step < n; ++step) {
+                const int t = nodes[step];
+                const float* ht = hbuf + (size_t) t * a.C;
+                sk[tid] = ht[qk + qh * S + tid];
+                __syncthreads();
+                const float gt = __expf(gate[(size_t) t * a.h_v + head]);
+                const float bt = beta[(size_t) t * a.h_v + head];
+                float kv = 0.0f;
+#pragma unroll
+                for (int r = 0; r < RPG; ++r) kv = fmaf(s[r], sk[rg * RPG + r], kv);
+                red[rg][col_local] = kv;
+                __syncthreads();
+                const float kv_col = red[0][col_local] + red[1][col_local] + red[2][col_local] + red[3][col_local];
+                const float vt = ht[2 * qk + head * S + col];
+                const float delta = (vt - gt * kv_col) * bt;
+#pragma unroll
+                for (int r = 0; r < RPG; ++r) s[r] = fmaf(gt, s[r], sk[rg * RPG + r] * delta);
+                __syncthreads();
+            }
+#pragma unroll
+            for (int r = 0; r < RPG; ++r) base[r * row_stride] = s[r];
+        } else {
+            const int c = (j - per_state) * 32 * RG + tid;
+            if (c < a.C) {
+                float* hist = a.state + (size_t) l * a.state_stride + (size_t) S * a.h_v * S;
+                const float* qkv = a.qkv + (size_t) l * a.h_stride;
+                float h0 = hist[c * 3 + 0];
+                float h1 = hist[c * 3 + 1];
+                float h2 = hist[c * 3 + 2];
+                for (int k = 0; k < n; ++k) {
+                    h0 = h1;
+                    h1 = h2;
+                    h2 = qkv[(size_t) nodes[k] * a.C + c];
+                }
+                hist[c * 3 + 0] = h0;
+                hist[c * 3 + 1] = h1;
+                hist[c * 3 + 2] = h2;
+            }
+        }
+    }
+}
+
 __global__ void compact_rows_f32_kernel(float* __restrict__ buf, int width, TreeCommitPath path) {
     for (int i = 0; i < path.len; ++i) {
         const int src = path.nodes[i];
@@ -731,8 +893,8 @@ void ensure_smem_attr(const void* fn, size_t max_bytes) {
 
 template <int MAXT, int NJ>
 void launch_tree_impl(const DecRecArgs& a, const TreeTopology& topo, cudaStream_t stream) {
-    using SmemT = RecTreeSmem<NJ, MAXT>;
-    ensure_smem_attr<MAXT, NJ>((const void*) rec_tree_kernel<MAXT, NJ>, sizeof(SmemT));
+    constexpr int kMaxOptSlots = MAXT <= 16 ? kTreeMaxSlots : 3;
+    ensure_smem_attr<MAXT, NJ>((const void*) rec_tree_kernel<MAXT, NJ>, compute_smem_bytes<MAXT, NJ>(kMaxOptSlots));
     const size_t smem_bytes = compute_smem_bytes<MAXT, NJ>(topo.n_slots);
     const dim3 grid((unsigned) (a.h_v * 4));
     rec_tree_kernel<MAXT, NJ><<<grid, S, smem_bytes, stream>>>(a, topo);
@@ -741,14 +903,15 @@ void launch_tree_impl(const DecRecArgs& a, const TreeTopology& topo, cudaStream_
 template <int MAXT, int NJ>
 void launch_tree_dev_impl(const DecRecArgs& a, int n_tok, const TreeTopology* topo_dev, int max_slots,
                           cudaStream_t stream) {
-    using SmemT = RecTreeSmem<NJ, MAXT>;
+    constexpr int kMaxOptSlots = MAXT <= 16 ? kTreeMaxSlots : 3;
+    const size_t max_bytes = compute_smem_bytes<MAXT, NJ>(kMaxOptSlots);
     static std::atomic<bool> configured{false};
     if (!configured.load(std::memory_order_acquire)) {
         const cudaError_t ae = cudaFuncSetAttribute(
-            rec_tree_dev_kernel<MAXT, NJ>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) sizeof(SmemT));
+            rec_tree_dev_kernel<MAXT, NJ>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) max_bytes);
         if (ae != cudaSuccess) {
             basalt::log::error("basalt", "dec_gdn_rec_tree_dev: cudaFuncSetAttribute(%zu B) failed: %s",
-                               sizeof(SmemT), cudaGetErrorString(ae));
+                               max_bytes, cudaGetErrorString(ae));
             std::exit(1);
         }
         configured.store(true, std::memory_order_release);
@@ -770,14 +933,15 @@ size_t compute_cluster_smem_bytes(int n_slots) {
 template <int MAXT, int NJ>
 void launch_tree_fused_dev_impl(const DecRecArgs& a, int n_tok, const TreeTopology* topo_dev, int max_slots,
                                 cudaStream_t stream) {
-    using SmemT = RecTreeClusterSmem<NJ, MAXT>;
+    constexpr int kMaxOptSlots = MAXT <= 16 ? kTreeMaxSlots : 3;
+    const size_t max_bytes = compute_cluster_smem_bytes<MAXT, NJ>(kMaxOptSlots);
     static std::atomic<bool> configured{false};
     if (!configured.load(std::memory_order_acquire)) {
         const cudaError_t ae = cudaFuncSetAttribute(
-            rec_tree_cluster_dev_kernel<MAXT, NJ>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) sizeof(SmemT));
+            rec_tree_cluster_dev_kernel<MAXT, NJ>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) max_bytes);
         if (ae != cudaSuccess) {
             basalt::log::error("basalt", "dec_gdn_rec_tree_fused_dev: cudaFuncSetAttribute(%zu B) failed: %s",
-                               sizeof(SmemT), cudaGetErrorString(ae));
+                               max_bytes, cudaGetErrorString(ae));
             std::exit(1);
         }
         configured.store(true, std::memory_order_release);
@@ -791,26 +955,39 @@ void launch_tree_fused_dev_impl(const DecRecArgs& a, int n_tok, const TreeTopolo
 
 size_t dec_gdn_rec_tree_smem_bytes(int n_embd, int n_nodes, int n_slots) {
     if (n_embd == 5120) {
-        return n_nodes <= 8 ? compute_smem_bytes<8, 20>(n_slots) : compute_smem_bytes<16, 20>(n_slots);
+        return n_nodes <= 8 ? compute_smem_bytes<8, 20>(n_slots)
+                            : n_nodes <= 16 ? compute_smem_bytes<16, 20>(n_slots)
+                                            : compute_smem_bytes<32, 20>(n_slots);
     }
     if (n_embd == 2048) {
-        return n_nodes <= 8 ? compute_smem_bytes<8, 8>(n_slots) : compute_smem_bytes<16, 8>(n_slots);
+        return n_nodes <= 8 ? compute_smem_bytes<8, 8>(n_slots)
+                            : n_nodes <= 16 ? compute_smem_bytes<16, 8>(n_slots)
+                                            : compute_smem_bytes<32, 8>(n_slots);
     }
-    return n_nodes <= 8 ? compute_smem_bytes<8, 10>(n_slots) : compute_smem_bytes<16, 10>(n_slots);
+    return n_nodes <= 8 ? compute_smem_bytes<8, 10>(n_slots)
+                        : n_nodes <= 16 ? compute_smem_bytes<16, 10>(n_slots)
+                                        : compute_smem_bytes<32, 10>(n_slots);
 }
 
 size_t dec_gdn_rec_tree_fused_smem_bytes(int n_embd, int n_nodes, int n_slots) {
     if (n_embd == 5120) {
-        return n_nodes <= 8 ? compute_cluster_smem_bytes<8, 20>(n_slots) : compute_cluster_smem_bytes<16, 20>(n_slots);
+        return n_nodes <= 8 ? compute_cluster_smem_bytes<8, 20>(n_slots)
+                            : n_nodes <= 16 ? compute_cluster_smem_bytes<16, 20>(n_slots)
+                                            : compute_cluster_smem_bytes<32, 20>(n_slots);
     }
     if (n_embd == 2048) {
-        return n_nodes <= 8 ? compute_cluster_smem_bytes<8, 8>(n_slots) : compute_cluster_smem_bytes<16, 8>(n_slots);
+        return n_nodes <= 8 ? compute_cluster_smem_bytes<8, 8>(n_slots)
+                            : n_nodes <= 16 ? compute_cluster_smem_bytes<16, 8>(n_slots)
+                                            : compute_cluster_smem_bytes<32, 8>(n_slots);
     }
-    return n_nodes <= 8 ? compute_cluster_smem_bytes<8, 10>(n_slots) : compute_cluster_smem_bytes<16, 10>(n_slots);
+    return n_nodes <= 8 ? compute_cluster_smem_bytes<8, 10>(n_slots)
+                        : n_nodes <= 16 ? compute_cluster_smem_bytes<16, 10>(n_slots)
+                                        : compute_cluster_smem_bytes<32, 10>(n_slots);
 }
 
 void dec_gdn_rec_tree(const DecRecArgs& a, const TreeTopology& topo, void* stream) {
-    if (topo.n_nodes < 1 || topo.n_nodes > kTreeMaxT || topo.n_slots < 0 || topo.n_slots > kTreeMaxSlots ||
+    const int slot_cap = topo.n_nodes <= 16 ? kTreeMaxSlots : 3;
+    if (topo.n_nodes < 1 || topo.n_nodes > kTreeMaxT || topo.n_slots < 0 || topo.n_slots > slot_cap ||
         !dec_gdn_rec_supported(a.n_embd) || a.h_k <= 0 || a.h_v % a.h_k != 0 || a.o == nullptr ||
         topo.parent[0] != -1) {
         basalt::log::error("basalt", "dec_gdn_rec_tree: invalid arguments (n_nodes=%d n_slots=%d n_embd=%d)",
@@ -833,13 +1010,16 @@ void dec_gdn_rec_tree(const DecRecArgs& a, const TreeTopology& topo, void* strea
     const cudaStream_t s = (cudaStream_t) stream;
     if (a.n_embd == 5120) {
         if (topo.n_nodes <= 8) launch_tree_impl<8, 20>(a, topo, s);
-        else launch_tree_impl<16, 20>(a, topo, s);
+        else if (topo.n_nodes <= 16) launch_tree_impl<16, 20>(a, topo, s);
+        else launch_tree_impl<32, 20>(a, topo, s);
     } else if (a.n_embd == 2048) {
         if (topo.n_nodes <= 8) launch_tree_impl<8, 8>(a, topo, s);
-        else launch_tree_impl<16, 8>(a, topo, s);
+        else if (topo.n_nodes <= 16) launch_tree_impl<16, 8>(a, topo, s);
+        else launch_tree_impl<32, 8>(a, topo, s);
     } else {
         if (topo.n_nodes <= 8) launch_tree_impl<8, 10>(a, topo, s);
-        else launch_tree_impl<16, 10>(a, topo, s);
+        else if (topo.n_nodes <= 16) launch_tree_impl<16, 10>(a, topo, s);
+        else launch_tree_impl<32, 10>(a, topo, s);
     }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
@@ -849,7 +1029,8 @@ void dec_gdn_rec_tree(const DecRecArgs& a, const TreeTopology& topo, void* strea
 }
 
 void dec_gdn_rec_tree_dev(const DecRecArgs& a, int n_tok, const TreeTopology* topo_dev, int max_slots, void* stream) {
-    if (n_tok < 1 || n_tok > kTreeMaxT || max_slots < 0 || max_slots > kTreeMaxSlots || !topo_dev ||
+    const int slot_cap = n_tok <= 16 ? kTreeMaxSlots : 3;
+    if (n_tok < 1 || n_tok > kTreeMaxT || max_slots < 0 || max_slots > slot_cap || !topo_dev ||
         !dec_gdn_rec_supported(a.n_embd) || a.h_k <= 0 || a.h_v % a.h_k != 0 || a.o == nullptr) {
         basalt::log::error("basalt", "dec_gdn_rec_tree_dev: invalid arguments");
         std::exit(1);
@@ -857,13 +1038,16 @@ void dec_gdn_rec_tree_dev(const DecRecArgs& a, int n_tok, const TreeTopology* to
     const cudaStream_t s = (cudaStream_t) stream;
     if (a.n_embd == 5120) {
         if (n_tok <= 8) launch_tree_dev_impl<8, 20>(a, n_tok, topo_dev, max_slots, s);
-        else launch_tree_dev_impl<16, 20>(a, n_tok, topo_dev, max_slots, s);
+        else if (n_tok <= 16) launch_tree_dev_impl<16, 20>(a, n_tok, topo_dev, max_slots, s);
+        else launch_tree_dev_impl<32, 20>(a, n_tok, topo_dev, max_slots, s);
     } else if (a.n_embd == 2048) {
         if (n_tok <= 8) launch_tree_dev_impl<8, 8>(a, n_tok, topo_dev, max_slots, s);
-        else launch_tree_dev_impl<16, 8>(a, n_tok, topo_dev, max_slots, s);
+        else if (n_tok <= 16) launch_tree_dev_impl<16, 8>(a, n_tok, topo_dev, max_slots, s);
+        else launch_tree_dev_impl<32, 8>(a, n_tok, topo_dev, max_slots, s);
     } else {
         if (n_tok <= 8) launch_tree_dev_impl<8, 10>(a, n_tok, topo_dev, max_slots, s);
-        else launch_tree_dev_impl<16, 10>(a, n_tok, topo_dev, max_slots, s);
+        else if (n_tok <= 16) launch_tree_dev_impl<16, 10>(a, n_tok, topo_dev, max_slots, s);
+        else launch_tree_dev_impl<32, 10>(a, n_tok, topo_dev, max_slots, s);
     }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
@@ -874,7 +1058,8 @@ void dec_gdn_rec_tree_dev(const DecRecArgs& a, int n_tok, const TreeTopology* to
 
 void dec_gdn_rec_tree_fused_dev(const DecRecArgs& a, int n_tok, const TreeTopology* topo_dev, int max_slots,
                                 void* stream) {
-    if (n_tok < 1 || n_tok > kTreeMaxT || max_slots < 0 || max_slots > kTreeMaxSlots || !topo_dev ||
+    const int slot_cap = n_tok <= 16 ? kTreeMaxSlots : 3;
+    if (n_tok < 1 || n_tok > kTreeMaxT || max_slots < 0 || max_slots > slot_cap || !topo_dev ||
         !dec_gdn_rec_supported(a.n_embd) || a.h_k <= 0 || a.h_v % a.h_k != 0 || !a.z || !a.gamma) {
         basalt::log::error("basalt", "dec_gdn_rec_tree_fused_dev: invalid arguments");
         std::exit(1);
@@ -882,13 +1067,16 @@ void dec_gdn_rec_tree_fused_dev(const DecRecArgs& a, int n_tok, const TreeTopolo
     const cudaStream_t s = (cudaStream_t) stream;
     if (a.n_embd == 5120) {
         if (n_tok <= 8) launch_tree_fused_dev_impl<8, 20>(a, n_tok, topo_dev, max_slots, s);
-        else launch_tree_fused_dev_impl<16, 20>(a, n_tok, topo_dev, max_slots, s);
+        else if (n_tok <= 16) launch_tree_fused_dev_impl<16, 20>(a, n_tok, topo_dev, max_slots, s);
+        else launch_tree_fused_dev_impl<32, 20>(a, n_tok, topo_dev, max_slots, s);
     } else if (a.n_embd == 2048) {
         if (n_tok <= 8) launch_tree_fused_dev_impl<8, 8>(a, n_tok, topo_dev, max_slots, s);
-        else launch_tree_fused_dev_impl<16, 8>(a, n_tok, topo_dev, max_slots, s);
+        else if (n_tok <= 16) launch_tree_fused_dev_impl<16, 8>(a, n_tok, topo_dev, max_slots, s);
+        else launch_tree_fused_dev_impl<32, 8>(a, n_tok, topo_dev, max_slots, s);
     } else {
         if (n_tok <= 8) launch_tree_fused_dev_impl<8, 10>(a, n_tok, topo_dev, max_slots, s);
-        else launch_tree_fused_dev_impl<16, 10>(a, n_tok, topo_dev, max_slots, s);
+        else if (n_tok <= 16) launch_tree_fused_dev_impl<16, 10>(a, n_tok, topo_dev, max_slots, s);
+        else launch_tree_fused_dev_impl<32, 10>(a, n_tok, topo_dev, max_slots, s);
     }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
@@ -917,7 +1105,8 @@ void gdn_tree_commit_layers(const GdnCommitLayers& a, const TreeCommitPath* path
     const int conv_blocks = (a.C + 32 * RG - 1) / (32 * RG);
     const dim3 grid((unsigned) (blocks > 0 ? blocks : 1)), block(32, RG);
     if (max_n <= 8) gdn_tree_commit_layers_kernel<8><<<grid, block, 0, (cudaStream_t) stream>>>(a, path_dev, conv_blocks);
-    else gdn_tree_commit_layers_kernel<kTreeMaxT><<<grid, block, 0, (cudaStream_t) stream>>>(a, path_dev, conv_blocks);
+    else if (max_n <= 16) gdn_tree_commit_layers_kernel<16><<<grid, block, 0, (cudaStream_t) stream>>>(a, path_dev, conv_blocks);
+    else gdn_tree_commit_layers_wide_kernel<<<grid, block, 0, (cudaStream_t) stream>>>(a, path_dev, conv_blocks);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         basalt::log::error("basalt", "gdn_tree_commit_layers: %s", cudaGetErrorString(e));

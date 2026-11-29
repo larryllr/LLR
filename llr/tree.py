@@ -50,6 +50,9 @@ class DraftTree:
         # token collision so proposal survival & downstream budgets never condition on the
         # realized random draw (strict filtration exactness for T > 0).
         self._virtual_nodes: int = 1
+        # Exact chronological insertion log ``(parent_idx, ProposalSpec)`` so stochastic
+        # tree overlays replay proposals in generation order (Theorem 1 filtration invariance).
+        self.proposal_order: list[tuple[int, ProposalSpec]] = []
 
     def __len__(self) -> int:
         return len(self.nodes)
@@ -99,7 +102,9 @@ class DraftTree:
                 self.nodes.append(child)
                 parent.children_by_token[token_id] = child_idx
             self._virtual_nodes = max(self._virtual_nodes + 1, len(self.nodes))
-            parent.proposals.append(ProposalSpec(child_idx=child_idx, lineage=lineage, q_probs=q_probs))
+            prop = ProposalSpec(child_idx=child_idx, lineage=lineage, q_probs=q_probs)
+            parent.proposals.append(prop)
+            self.proposal_order.append((parent_idx, prop))
             return child_idx
 
         if token_id in parent.children_by_token:
@@ -118,7 +123,9 @@ class DraftTree:
             parent.children_by_token[token_id] = child_idx
             self._virtual_nodes = max(self._virtual_nodes, len(self.nodes))
 
-        parent.proposals.append(ProposalSpec(child_idx=child_idx, lineage=lineage, q_probs=None))
+        prop = ProposalSpec(child_idx=child_idx, lineage=lineage, q_probs=None)
+        parent.proposals.append(prop)
+        self.proposal_order.append((parent_idx, prop))
         return child_idx
 
     def token_ids_tensor(self, device: torch.device | str = "cpu") -> torch.Tensor:

@@ -778,5 +778,5 @@ class Eagle3DraftBackend:
         ):
             return draft_probs
         full = torch.zeros(self.vocab_size, dtype=torch.float32, device=draft_probs.device)
-        full.scatter_(0, self.model.d2t_target_ids, draft_probs.to(torch.float32))
+        full.scatter_add_(0, self.model.d2t_target_ids, draft_probs.to(torch.float32))
         return full

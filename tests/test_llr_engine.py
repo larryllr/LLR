@@ -855,3 +855,25 @@ def test_greedy_exact_tie_matches_ar_argmax() -> None:
             assert res.generated_ids == ar.generated_ids, (
                 f"Greedy tie mismatch ({dtype}, bank={bank}): {res.generated_ids} != {ar.generated_ids}"
             )
+
+
+def test_eagle3_non_injective_d2t_scatter_add() -> None:
+    """Non-injective EAGLE-3 d2t mappings must accumulate colliding probabilities (scatter_add)."""
+    from types import SimpleNamespace
+    from llr.eagle3 import Eagle3DraftBackend
+
+    be = Eagle3DraftBackend.__new__(Eagle3DraftBackend)
+    be.draft_vocab_size = 3
+    be.vocab_size = 4
+    be.model = SimpleNamespace(
+        d2t=torch.tensor([0, -1, -1], dtype=torch.long),
+        d2t_target_ids=torch.tensor([0, 0, 1], dtype=torch.long),
+        d2t_is_injective=False,
+    )
+    draft_probs = torch.tensor([0.25, 0.25, 0.50], dtype=torch.float32)
+    expanded = be.expand_draft_probs_to_target(draft_probs)
+    assert torch.allclose(expanded, torch.tensor([0.50, 0.50, 0.0, 0.0]), atol=1e-6)
+    assert abs(float(expanded.sum().item()) - 1.0) < 1e-6
+    mapped = be.make_mapped_probs(draft_probs, cand_target_token=0, cand_prob=0.50)
+    assert isinstance(mapped, torch.Tensor)
+    assert torch.allclose(mapped, torch.tensor([0.50, 0.50, 0.0, 0.0]), atol=1e-6)

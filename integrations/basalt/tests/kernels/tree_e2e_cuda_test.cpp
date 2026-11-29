@@ -247,25 +247,150 @@ void test_gdn_tree_dev_and_commit() {
         std::exit(1);
     }
 
-    // Microbenchmark SM120 cluster occupancy impact: linear dec_gdn_rec vs tree_fused(slots=1, 43KB) vs (slots=2, 55KB)
-    // at T=8 (nt=1) and T=16 (nt=2)!
+    // Microbenchmark SM120 cluster occupancy impact: linear dec_gdn_rec vs tree_fused(slots=1) vs (slots=2)
+    // at T=8 (nt=1), T=16 (nt=2), and T=32 (nt=4)! Also verify T=32 nested 2-slot fused cluster + wide commit bit-exactness!
     {
-        float *d_x16 = nullptr, *d_z16 = nullptr, *d_y16b = nullptr;
-        uint16_t* d_y16o = nullptr;
-        void* d_yq16 = nullptr;
-        check_cuda(cudaMalloc(&d_x16, 16 * H * 4), "x16");
-        check_cuda(cudaMalloc(&d_z16, 16 * VD * 4), "z16");
-        check_cuda(cudaMalloc(&d_y16b, 16 * VD * 4), "y16b");
-        check_cuda(cudaMalloc(&d_y16o, 16 * VD * 2), "y16o");
-        check_cuda(cudaMalloc(&d_yq16, (size_t) 16 * (VD / 32) * 36), "yq16");
-        check_cuda(cudaMemset(d_x16, 0, 16 * H * 4), "z x16");
-        check_cuda(cudaMemset(d_z16, 0, 16 * VD * 4), "z z16");
+        constexpr int T32 = 32;
+        float *d_x32 = nullptr, *d_z32 = nullptr, *d_y32t = nullptr, *d_y32l = nullptr;
+        float *d_qkv32 = nullptr, *d_h32 = nullptr, *d_g32 = nullptr, *d_b32 = nullptr;
+        float *d_qkv32l = nullptr, *d_h32l = nullptr, *d_g32l = nullptr, *d_b32l = nullptr;
+        uint16_t *d_y16_32t = nullptr, *d_y16_32l = nullptr;
+        void* d_yq32 = nullptr;
+        check_cuda(cudaMalloc(&d_x32, T32 * H * 4), "x32");
+        check_cuda(cudaMalloc(&d_z32, T32 * VD * 4), "z32");
+        check_cuda(cudaMalloc(&d_y32t, T32 * VD * 4), "y32t");
+        check_cuda(cudaMalloc(&d_y32l, T32 * VD * 4), "y32l");
+        check_cuda(cudaMalloc(&d_qkv32, NL * T32 * C * 4), "qkv32");
+        check_cuda(cudaMalloc(&d_h32, NL * T32 * C * 4), "h32");
+        check_cuda(cudaMalloc(&d_g32, NL * T32 * HV * 4), "g32");
+        check_cuda(cudaMalloc(&d_b32, NL * T32 * HV * 4), "b32");
+        check_cuda(cudaMalloc(&d_qkv32l, NL * T32 * C * 4), "qkv32l");
+        check_cuda(cudaMalloc(&d_h32l, NL * T32 * C * 4), "h32l");
+        check_cuda(cudaMalloc(&d_g32l, NL * T32 * HV * 4), "g32l");
+        check_cuda(cudaMalloc(&d_b32l, NL * T32 * HV * 4), "b32l");
+        check_cuda(cudaMalloc(&d_y16_32t, T32 * VD * 2), "y16_32t");
+        check_cuda(cudaMalloc(&d_y16_32l, T32 * VD * 2), "y16_32l");
+        check_cuda(cudaMalloc(&d_yq32, (size_t) T32 * (VD / 32) * 36), "yq32");
+
+        // Build a 32-node tree with 2 simultaneously live nested fork slots (n_slots=2) and a non-contiguous 20-node accepted path!
+        //   0 (slot 0) -> 1 -> 2 (slot 1) -> 3..5 (branch A1), 2 -> 6..8 (branch A2)
+        //   0 -> 9 -> 10 (slot 1) -> 11..12 (branch B1), 10 -> 13..31 (main heavy branch: 0, 9, 10, 13..31 = 22 nodes!)
+        TreeTopology t32{};
+        t32.n_nodes = T32;
+        t32.n_slots = 2;
+        for (int i = 0; i < T32; ++i) { t32.parent[i] = i - 1; t32.fork_slot[i] = -1; }
+        t32.fork_slot[0] = 0;
+        t32.fork_slot[2] = 1;
+        t32.parent[6] = 2;
+        t32.parent[9] = 0;
+        t32.fork_slot[10] = 1;
+        t32.parent[13] = 10;
+        TreeCommitPath p32{};
+        p32.nodes[p32.len++] = 0;
+        p32.nodes[p32.len++] = 9;
+        p32.nodes[p32.len++] = 10;
+        for (int i = 13; i < 30; ++i) p32.nodes[p32.len++] = i; // len = 20 (> 16 -> tests wide commit!)
+
+        std::vector<float> hx32(T32 * H), hz32(T32 * VD), hq32(NL * T32 * C);
+        for (size_t i = 0; i < hx32.size(); ++i) hx32[i] = det_f((uint32_t) i + 911, 0.2f);
+        for (size_t i = 0; i < hz32.size(); ++i) hz32[i] = det_f((uint32_t) i + 977, 0.35f);
+        for (size_t i = 0; i < hq32.size(); ++i) hq32[i] = det_f((uint32_t) i + 1031, 0.25f);
+        check_cuda(cudaMemcpy(d_x32, hx32.data(), hx32.size() * 4, cudaMemcpyHostToDevice), "cp x32");
+        check_cuda(cudaMemcpy(d_z32, hz32.data(), hz32.size() * 4, cudaMemcpyHostToDevice), "cp z32");
+        check_cuda(cudaMemcpy(d_qkv32, hq32.data(), hq32.size() * 4, cudaMemcpyHostToDevice), "cp q32");
+        check_cuda(cudaMemcpy(d_topo, &t32, sizeof(t32), cudaMemcpyHostToDevice), "cp t32");
+        check_cuda(cudaMemcpy(d_st_tree, h_state.data(), NL * st_floats * 4, cudaMemcpyHostToDevice), "rst st32t");
+        check_cuda(cudaMemcpy(d_st_lin, h_state.data(), NL * st_floats * 4, cudaMemcpyHostToDevice), "rst st32l");
+
+        for (int l = 0; l < NL; ++l) {
+            DecRecArgs a32;
+            a32.state = d_st_tree + (size_t) l * st_floats;
+            a32.qkv = d_qkv32 + (size_t) l * T32 * C;
+            a32.conv_w = d_conv; a32.x = d_x32; a32.w_alpha = d_wab; a32.w_beta = d_wab + (size_t) HV * H;
+            a32.dt = d_dt; a32.ssm_a = d_sa; a32.z = d_z32; a32.gamma = d_gamma;
+            a32.y = d_y32t; a32.y16 = d_y16_32t;
+            a32.h = d_h32 + (size_t) l * T32 * C;
+            a32.gate = d_g32 + (size_t) l * T32 * HV;
+            a32.beta = d_b32 + (size_t) l * T32 * HV;
+            a32.C = C; a32.n_embd = H; a32.h_k = HK; a32.h_v = HV; a32.eps = 1e-6f;
+            dec_gdn_rec_tree_fused_dev(a32, T32, d_topo, 2, nullptr);
+        }
+
+        // Reference: run linear dec_gdn_rec in two contiguous chunks (10 + 10) + gdn_commit_layers along p32!
+        std::vector<float> hx32l(p32.len * H), hz32l(p32.len * VD), hq32l(NL * T32 * C, 0.0f);
+        for (int s = 0; s < p32.len; ++s) {
+            std::memcpy(hx32l.data() + (size_t) s * H, hx32.data() + (size_t) p32.nodes[s] * H, (size_t) H * 4);
+            std::memcpy(hz32l.data() + (size_t) s * VD, hz32.data() + (size_t) p32.nodes[s] * VD, (size_t) VD * 4);
+            for (int l = 0; l < NL; ++l)
+                std::memcpy(hq32l.data() + ((size_t) l * T32 + s) * C,
+                            hq32.data() + ((size_t) l * T32 + p32.nodes[s]) * C, (size_t) C * 4);
+        }
+        float *d_x32l = nullptr, *d_z32l = nullptr;
+        check_cuda(cudaMalloc(&d_x32l, hx32l.size() * 4), "x32l");
+        check_cuda(cudaMalloc(&d_z32l, hz32l.size() * 4), "z32l");
+        check_cuda(cudaMemcpy(d_x32l, hx32l.data(), hx32l.size() * 4, cudaMemcpyHostToDevice), "cp x32l");
+        check_cuda(cudaMemcpy(d_z32l, hz32l.data(), hz32l.size() * 4, cudaMemcpyHostToDevice), "cp z32l");
+        check_cuda(cudaMemcpy(d_qkv32l, hq32l.data(), hq32l.size() * 4, cudaMemcpyHostToDevice), "cp q32l");
+        std::vector<float> y32_ref(p32.len * VD);
+        std::vector<uint16_t> y16_32_ref(p32.len * VD);
+        for (int off = 0; off < p32.len; off += 10) {
+            const int cn = std::min(10, p32.len - off);
+            for (int l = 0; l < NL; ++l) {
+                DecRecArgs al;
+                al.state = d_st_lin + (size_t) l * st_floats;
+                al.qkv = d_qkv32l + ((size_t) l * T32 + off) * C;
+                al.conv_w = d_conv; al.x = d_x32l + (size_t) off * H; al.w_alpha = d_wab; al.w_beta = d_wab + (size_t) HV * H;
+                al.dt = d_dt; al.ssm_a = d_sa; al.z = d_z32l + (size_t) off * VD; al.gamma = d_gamma;
+                al.y = d_y32l; al.y16 = d_y16_32l; al.yq = d_yq32;
+                al.h = d_h32l + (size_t) l * T32 * C;
+                al.gate = d_g32l + (size_t) l * T32 * HV;
+                al.beta = d_b32l + (size_t) l * T32 * HV;
+                al.C = C; al.n_embd = H; al.h_k = HK; al.h_v = HV; al.eps = 1e-6f;
+                dec_gdn_rec(al, cn, nullptr);
+            }
+            check_cuda(cudaMemcpy(y32_ref.data() + (size_t) off * VD, d_y32l, (size_t) cn * VD * 4, cudaMemcpyDeviceToHost), "dl y32r");
+            check_cuda(cudaMemcpy(y16_32_ref.data() + (size_t) off * VD, d_y16_32l, (size_t) cn * VD * 2, cudaMemcpyDeviceToHost), "dl y16r");
+            const int32_t cnk = cn;
+            check_cuda(cudaMemcpy(d_nkeep, &cnk, sizeof(int32_t), cudaMemcpyHostToDevice), "cp cnk");
+            GdnCommitLayers cl32{d_st_lin, d_h32l, d_qkv32l + (size_t) off * C, d_g32l, d_b32l,
+                                 st_floats, (size_t) T32 * C, (size_t) T32 * HV, C, HK, HV, NL, d_nkeep};
+            gdn_commit_layers(cl32, nullptr, 64, cn);
+        }
+        // Commit 20-node non-contiguous tree path in ONE launch (`gdn_tree_commit_layers_wide_kernel`)!
+        check_cuda(cudaMemcpy(d_path, &p32, sizeof(p32), cudaMemcpyHostToDevice), "cp p32");
+        GdnCommitLayers ct32{d_st_tree, d_h32, d_qkv32, d_g32, d_b32, st_floats, (size_t) T32 * C, (size_t) T32 * HV, C, HK, HV, NL, nullptr};
+        gdn_tree_commit_layers(ct32, d_path, p32.len, nullptr, 64);
+        check_cuda(cudaDeviceSynchronize(), "t32 sync");
+
+        std::vector<float> y32t(T32 * VD), st32t(NL * st_floats), st32l(NL * st_floats);
+        std::vector<uint16_t> y16_32t(T32 * VD);
+        check_cuda(cudaMemcpy(y32t.data(), d_y32t, y32t.size() * 4, cudaMemcpyDeviceToHost), "dl y32t");
+        check_cuda(cudaMemcpy(y16_32t.data(), d_y16_32t, y16_32t.size() * 2, cudaMemcpyDeviceToHost), "dl y16_32t");
+        check_cuda(cudaMemcpy(st32t.data(), d_st_tree, st32t.size() * 4, cudaMemcpyDeviceToHost), "dl st32t");
+        check_cuda(cudaMemcpy(st32l.data(), d_st_lin, st32l.size() * 4, cudaMemcpyDeviceToHost), "dl st32l");
+        float max_y32_diff = 0.0f, max_st32_diff = 0.0f;
+        int bf16_32_mm = 0;
+        for (int s = 0; s < p32.len; ++s) {
+            const int t = p32.nodes[s];
+            for (int j = 0; j < VD; ++j) {
+                max_y32_diff = std::fmax(max_y32_diff, std::fabs(y32t[(size_t) t * VD + j] - y32_ref[(size_t) s * VD + j]));
+                if (y16_32t[(size_t) t * VD + j] != y16_32_ref[(size_t) s * VD + j]) ++bf16_32_mm;
+            }
+        }
+        for (size_t i = 0; i < st32t.size(); ++i) max_st32_diff = std::fmax(max_st32_diff, std::fabs(st32t[i] - st32l[i]));
+        std::printf("[PASS check] GDN T=32 (n_slots=2, smem=%zuB) FUSED max_y_diff=%.3e bf16_mm=%d wide_commit(len=20) max_st_diff=%.3e\n",
+                    dec_gdn_rec_tree_fused_smem_bytes(H, T32, 2), max_y32_diff, bf16_32_mm, max_st32_diff);
+        if (max_y32_diff > 0.0f || bf16_32_mm != 0 || max_st32_diff > 0.0f) {
+            std::printf("FAIL: expected 0.00e+00 bit-exact T=32 GDN parity!\n");
+            std::exit(1);
+        }
+
         cudaEvent_t ev0, ev1;
         check_cuda(cudaEventCreate(&ev0), "ev0");
         check_cuda(cudaEventCreate(&ev1), "ev1");
         constexpr int kWarm = 40, kRep = 400;
-        for (int BT : {8, 16}) {
-            TreeTopology bt;
+        for (int BT : {8, 16, 32}) {
+            TreeTopology bt{};
             bt.n_nodes = BT;
             bt.n_slots = 1;
             for (int i = 0; i < BT; ++i) { bt.parent[i] = i - 1; bt.fork_slot[i] = -1; }
@@ -273,10 +398,10 @@ void test_gdn_tree_dev_and_commit() {
             bt.parent[2] = 0;
             check_cuda(cudaMemcpy(d_topo, &bt, sizeof(TreeTopology), cudaMemcpyHostToDevice), "cp bt");
             DecRecArgs ab;
-            ab.state = d_st_tree; ab.qkv = d_qkv; ab.conv_w = d_conv; ab.x = d_x16;
+            ab.state = d_st_tree; ab.qkv = d_qkv32; ab.conv_w = d_conv; ab.x = d_x32;
             ab.w_alpha = d_wab; ab.w_beta = d_wab + (size_t) HV * H; ab.dt = d_dt; ab.ssm_a = d_sa;
-            ab.z = d_z16; ab.gamma = d_gamma; ab.y = nullptr; ab.y16 = d_y16o; ab.yq = d_yq16;
-            ab.h = d_h; ab.gate = d_g; ab.beta = d_b;
+            ab.z = d_z32; ab.gamma = d_gamma; ab.y = nullptr; ab.y16 = d_y16_32t; ab.yq = d_yq32;
+            ab.h = d_h32; ab.gate = d_g32; ab.beta = d_b32;
             ab.C = C; ab.n_embd = H; ab.h_k = HK; ab.h_v = HV; ab.eps = 1e-6f;
             auto bench = [&](auto fn) -> float {
                 for (int i = 0; i < kWarm; ++i) fn();
@@ -288,7 +413,7 @@ void test_gdn_tree_dev_and_commit() {
                 check_cuda(cudaEventElapsedTime(&ms, ev0, ev1), "el");
                 return ms * 1000.0f / (float) kRep;
             };
-            const float us_lin = bench([&] { dec_gdn_rec(ab, BT, nullptr); });
+            const float us_lin = BT <= 16 ? bench([&] { dec_gdn_rec(ab, BT, nullptr); }) : 0.0f;
             const float us_s1 = bench([&] { dec_gdn_rec_tree_fused_dev(ab, BT, d_topo, 1, nullptr); });
             const float us_s2 = bench([&] { dec_gdn_rec_tree_fused_dev(ab, BT, d_topo, 2, nullptr); });
             std::printf("[BENCH GDN T=%2d] lin=%.1f us (48L=%.2f ms) | tree_s1(smem=%zuB)=%.1f us (48L=%.2f ms) | tree_s2(smem=%zuB)=%.1f us (48L=%.2f ms)\n",
@@ -297,7 +422,11 @@ void test_gdn_tree_dev_and_commit() {
                         dec_gdn_rec_tree_fused_smem_bytes(H, BT, 2), us_s2, us_s2 * 0.048f);
         }
         cudaEventDestroy(ev0); cudaEventDestroy(ev1);
-        cudaFree(d_x16); cudaFree(d_z16); cudaFree(d_y16b); cudaFree(d_y16o); cudaFree(d_yq16);
+        cudaFree(d_x32l); cudaFree(d_z32l);
+        cudaFree(d_x32); cudaFree(d_z32); cudaFree(d_y32t); cudaFree(d_y32l);
+        cudaFree(d_qkv32); cudaFree(d_h32); cudaFree(d_g32); cudaFree(d_b32);
+        cudaFree(d_qkv32l); cudaFree(d_h32l); cudaFree(d_g32l); cudaFree(d_b32l);
+        cudaFree(d_y16_32t); cudaFree(d_y16_32l); cudaFree(d_yq32);
     }
     cudaFree(d_z); cudaFree(d_zl); cudaFree(d_yt); cudaFree(d_yl); cudaFree(d_y16t); cudaFree(d_y16l); cudaFree(d_yq);
 
@@ -387,8 +516,8 @@ void test_gqa_tree_mask_and_compact() {
         }
     }
     std::printf("[PASS check] GQA tree_mask max_diff=%.3e  kv_compact_mismatches=%d\n", max_attn_diff, kv_mismatches);
-    if (max_attn_diff > 1e-4f || kv_mismatches != 0) {
-        std::printf("FAIL: GQA tree mask or KV compaction mismatch!\n");
+    if (max_attn_diff > 0.0f || kv_mismatches != 0) {
+        std::printf("FAIL: expected 0.00e+00 bit-exact GQA tree mask parity!\n");
         std::exit(1);
     }
 
@@ -418,9 +547,78 @@ void test_gqa_tree_mask_and_compact() {
                 max_b_diff = std::fmax(max_b_diff, std::fabs(ot[(size_t) t * NH * HD + j] - ol[(size_t) s * NH * HD + j]));
         }
         std::printf("[PASS check] GQA chunk-boundary(pos0=29) tree_mask max_diff=%.3e\n", max_b_diff);
-        if (max_b_diff > 1e-4f) {
-            std::printf("FAIL: GQA chunk-boundary mismatch!\n");
+        if (max_b_diff > 0.0f) {
+            std::printf("FAIL: expected 0.00e+00 bit-exact GQA chunk-boundary parity!\n");
             std::exit(1);
+        }
+
+        // Test T=32 tree crossing TWO CHUNK=32 boundaries (pos0=45 -> prefix_hi=32, tail up to 50 cells) + keep=20 KV compaction!
+        {
+            constexpr int P0C = 45, T32 = 32, K20 = 20;
+            uint32_t anc32[T32] = {};
+            int32_t par32[T32];
+            for (int i = 0; i < T32; ++i) par32[i] = i - 1;
+            par32[12] = 0; // branch A: 0..11, branch B: 0, 12..31 (len=21)
+            anc32[0] = 1u;
+            for (int i = 1; i < T32; ++i) anc32[i] = anc32[par32[i]] | (1u << i);
+            int32_t path20[K20];
+            path20[0] = 0;
+            for (int i = 1; i < K20; ++i) path20[i] = 11 + i; // 0, 12, 13, ..., 30
+
+            std::vector<float> hq32(T32 * NH * HD), hq20(K20 * NH * HD);
+            for (size_t i = 0; i < hq32.size(); ++i) hq32[i] = det_f((uint32_t) i + 1237, 0.5f);
+            std::vector<uint16_t> h_kc3 = h_kc, h_vc3 = h_vc;
+            for (int s = 0; s < K20; ++s) {
+                const int src = path20[s];
+                std::memcpy(&h_kc3[(size_t) (P0C + s) * NKV * HD], &h_kc[(size_t) (P0C + src) * NKV * HD], (size_t) NKV * HD * 2);
+                std::memcpy(&h_vc3[(size_t) (P0C + s) * NKV * HD], &h_vc[(size_t) (P0C + src) * NKV * HD], (size_t) NKV * HD * 2);
+                std::memcpy(&hq20[(size_t) s * NH * HD], &hq32[(size_t) src * NH * HD], (size_t) NH * HD * 4);
+            }
+            float *dq32 = nullptr, *dq20 = nullptr, *dsc32 = nullptr, *dot32 = nullptr, *dol20 = nullptr;
+            uint32_t* dmask32 = nullptr;
+            const size_t sc32 = gqa_decode_scratch_floats(MAXC, T32, NH, HD);
+            check_cuda(cudaMalloc(&dq32, hq32.size() * 4), "dq32");
+            check_cuda(cudaMalloc(&dq20, hq20.size() * 4), "dq20");
+            check_cuda(cudaMalloc(&dsc32, sc32 * 4), "dsc32");
+            check_cuda(cudaMalloc(&dot32, T32 * NH * HD * 4), "dot32");
+            check_cuda(cudaMalloc(&dol20, K20 * NH * HD * 4), "dol20");
+            check_cuda(cudaMalloc(&dmask32, T32 * 4), "dmask32");
+            check_cuda(cudaMemcpy(d_kc, h_kc.data(), h_kc.size() * 2, cudaMemcpyHostToDevice), "cp kc3");
+            check_cuda(cudaMemcpy(d_vc, h_vc.data(), h_vc.size() * 2, cudaMemcpyHostToDevice), "cp vc3");
+            check_cuda(cudaMemcpy(d_kcl, h_kc3.data(), h_kc.size() * 2, cudaMemcpyHostToDevice), "cp kcl3");
+            check_cuda(cudaMemcpy(d_vcl, h_vc3.data(), h_vc.size() * 2, cudaMemcpyHostToDevice), "cp vcl3");
+            check_cuda(cudaMemcpy(dq32, hq32.data(), hq32.size() * 4, cudaMemcpyHostToDevice), "cp q32");
+            check_cuda(cudaMemcpy(dq20, hq20.data(), hq20.size() * 4, cudaMemcpyHostToDevice), "cp q20");
+            check_cuda(cudaMemcpy(dmask32, anc32, T32 * 4, cudaMemcpyHostToDevice), "cp m32");
+            gqa_decode_attn(dq32, d_kc, d_vc, NH, NKV, P0C, T32, dsc32, MAXC, dot32, nullptr, nullptr, {}, nullptr, nullptr, {}, dmask32);
+            gqa_decode_attn(dq20, d_kcl, d_vcl, NH, NKV, P0C, K20, dsc32, MAXC, dol20, nullptr);
+            gqa_compact_kv_path(d_kc, d_vc, NKV, HD, P0C, path20, K20, nullptr);
+            check_cuda(cudaDeviceSynchronize(), "gqa32 sync");
+            std::vector<float> ot32(T32 * NH * HD), ol20(K20 * NH * HD);
+            check_cuda(cudaMemcpy(ot32.data(), dot32, ot32.size() * 4, cudaMemcpyDeviceToHost), "dl ot32");
+            check_cuda(cudaMemcpy(ol20.data(), dol20, ol20.size() * 4, cudaMemcpyDeviceToHost), "dl ol20");
+            check_cuda(cudaMemcpy(kc_after.data(), d_kc, kc_after.size() * 2, cudaMemcpyDeviceToHost), "dl kca32");
+            check_cuda(cudaMemcpy(vc_after.data(), d_vc, vc_after.size() * 2, cudaMemcpyDeviceToHost), "dl vca32");
+            float max_32_diff = 0.0f;
+            for (int s = 0; s < K20; ++s) {
+                const int t = path20[s];
+                for (int j = 0; j < NH * HD; ++j)
+                    max_32_diff = std::fmax(max_32_diff, std::fabs(ot32[(size_t) t * NH * HD + j] - ol20[(size_t) s * NH * HD + j]));
+            }
+            int kv20_mm = 0;
+            for (int s = 0; s < K20; ++s) {
+                for (int j = 0; j < NKV * HD; ++j) {
+                    const size_t idx = (size_t) (P0C + s) * NKV * HD + j;
+                    if (kc_after[idx] != h_kc3[idx] || vc_after[idx] != h_vc3[idx]) ++kv20_mm;
+                }
+            }
+            std::printf("[PASS check] GQA T=32 (pos0=45, 2-chunk tail) max_diff=%.3e  kv_compact(keep=20)_mm=%d\n",
+                        max_32_diff, kv20_mm);
+            if (max_32_diff > 0.0f || kv20_mm != 0) {
+                std::printf("FAIL: expected 0.00e+00 bit-exact GQA T=32 2-chunk tail or keep=20 compaction!\n");
+                std::exit(1);
+            }
+            cudaFree(dq32); cudaFree(dq20); cudaFree(dsc32); cudaFree(dot32); cudaFree(dol20); cudaFree(dmask32);
         }
 
         // Test gqa_compact_kv_path_layers for INT8 and NVFP4 caches
@@ -488,12 +686,37 @@ void test_planner() {
         dt.cond_p[i] = cp[i]; dt.on_main[i] = mn[i];
         dt.reach[i] = i == 0 ? 1.0f : dt.reach[par[i]] * cp[i];
     }
-    DraftPolicy pol(16);
+    DraftPolicy pol(32);
     LlrTreePlanner planner;
+    const int32_t prompt[3] = {50, 99, 100};
+    planner.sync_prompt(prompt, 3);
     LlrTreePlan plan = planner.build(100, dt, nullptr, pol, 16);
-    std::printf("[PASS check] LlrTreePlanner T=%d has_branches=%d n_slots=%d\n", plan.T, (int) plan.has_branches, plan.n_slots);
+    std::printf("[PASS check] LlrTreePlanner T<=16: T=%d has_branches=%d n_slots=%d\n", plan.T, (int) plan.has_branches, plan.n_slots);
     if (plan.T < 6 || !plan.has_branches || plan.n_slots != 1) {
         std::printf("FAIL: unexpected planner output (expected n_slots == 1 for 2-blocks/SM SMEM)!\n");
+        std::exit(1);
+    }
+
+    // Verify rejected-node `outv` harvesting (Del/Sub/Ins spines + target-verified 3-gram bank)!
+    std::vector<int32_t> raw_out(plan.T, 777);
+    // Suppose root (0) rejects all children and predicts token 102 (which equals main child's child -> Deletion spine!)
+    raw_out[0] = 102;
+    for (int i = 1; i < plan.T; ++i) {
+        if (plan.tokens[i] == 101) raw_out[i] = 555;       // Sub spine target after rejected 101
+        else if (plan.tokens[i] == 102) raw_out[i] = 888;  // Del spine target after skipped 101 -> 102!
+    }
+    planner.observe_round(plan, {0}, 1, 14.0, false, raw_out.data());
+    planner.observe_token(102);
+    DraftTree empty_dt{};
+    LlrTreePlan next_plan = planner.build(102, empty_dt, nullptr, pol, 32);
+    bool found_del_spine = false;
+    for (int i = 1; i < next_plan.T; ++i) {
+        if (next_plan.source[i] == TreeNodeSource::Spine && next_plan.tokens[i] == 888) found_del_spine = true;
+    }
+    std::printf("[PASS check] LlrTreePlanner outv spine harvest: next_T=%d found_del_spine=%d\n",
+                next_plan.T, (int) found_del_spine);
+    if (!found_del_spine) {
+        std::printf("FAIL: expected harvested Deletion counterfactual spine token 888 from rejected outv!\n");
         std::exit(1);
     }
 }

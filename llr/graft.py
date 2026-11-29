@@ -189,24 +189,25 @@ class ThreeWayGraftTrie:
                 )
             node_map: dict[int, int] = {0: 0}
             if not is_greedy:
-                # Strict BFS order guarantees every depth-d stochastic proposal reserves its
-                # virtual slot before any depth-(d+1) descendant is inspected.
-                q: deque[int] = deque([0])
-                while q:
-                    d_parent_idx = q.popleft()
+                # Replay stochastic draft proposals in exact chronological generation order
+                # (matching the drafter's best-first sampling schedule) so admitting proposal
+                # e_k depends solely on Phase-1 deterministic slots and strictly earlier
+                # chronological draws e_1..e_{k-1}, never on later frontier steps or BFS
+                # reordering (Theorem 1 generation-merge schedule alignment).
+                for d_parent_idx, prop in regular_draft_tree.proposal_order:
+                    if d_parent_idx not in node_map:
+                        continue
                     m_parent_idx = node_map[d_parent_idx]
-                    for prop in regular_draft_tree.nodes[d_parent_idx].proposals:
-                        d_child = regular_draft_tree.nodes[prop.child_idx]
-                        m_child = tree.add_child(
-                            m_parent_idx,
-                            d_child.token_id,
-                            lineage="draft",
-                            q_probs=prop.q_probs,
-                            max_nodes=max_nodes,
-                        )
-                        if m_child is not None and prop.child_idx not in node_map:
-                            node_map[prop.child_idx] = m_child
-                            q.append(prop.child_idx)
+                    d_child = regular_draft_tree.nodes[prop.child_idx]
+                    m_child = tree.add_child(
+                        m_parent_idx,
+                        d_child.token_id,
+                        lineage="draft",
+                        q_probs=prop.q_probs,
+                        max_nodes=max_nodes,
+                    )
+                    if m_child is not None and prop.child_idx not in node_map:
+                        node_map[prop.child_idx] = m_child
                 return
 
             for d_parent_idx, d_node in enumerate(regular_draft_tree.nodes):

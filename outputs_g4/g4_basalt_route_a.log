@@ -1,0 +1,449 @@
+[07:49:04] === Route A (T=32 + 11/11 Exact GQA + Real outv Spines/Bank) on Blackwell G4 (Qwen3.8-27B NVFP4) ===
+[07:49:04] $ nvidia-smi
+Sun Nov 29 07:49:04 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.82.07              Driver Version: 580.82.07      CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA RTX PRO 6000 Blac...    Off |   00000000:05:00.0 Off |                    0 |
+| N/A   33C    P0             48W /  600W |       0MiB /  97887MiB |      0%      Default |
+|                                         |                        |             Disabled |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+
+[07:49:04] Selected CUDA toolkit: /usr/local/cuda-13.0
+[07:49:04] Default g++ version: 13
+[07:49:04] $ tar -xzf /content/basalt_route_a.tar.gz -C /content/basalt_route_a_work
+[07:49:04] $ sed -i 's/\r$//' tools/*.sh tools/*.allow
+[07:49:04] $ git init -q && git config user.email ci@local && git config user.name ci && git add -A && git commit -q -m init
+[07:49:05] $ bash tools/check_stderr_logging.sh
+stderr logging: ok
+
+[07:49:05] CI tools/check_stderr_logging.sh: PASS
+[07:49:05] $ bash tools/check_model_layering.sh
+[07:49:05] CI tools/check_model_layering.sh: PASS
+[07:49:05] $ bash tools/check_cu_includes.sh
+[07:49:05] CI tools/check_cu_includes.sh: PASS
+[07:49:05] $ bash tools/check_platform_boundary.sh
+platform boundary: ok
+
+[07:49:05] CI tools/check_platform_boundary.sh: PASS
+ERROR: pip's dependency resolver does not currently take into account all the packages that are installed. This behaviour is the source of the following dependency conflicts.
+numba 0.64.0 requires numpy<2.5,>=1.22, but you have numpy 2.5.3 which is incompatible.
+[07:49:10] $ cmake -S /content/basalt_route_a_work/basalt_route_a -B /content/basalt_route_a_work/basalt_route_a/build -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS=qwen35 -DBUILD_TESTING=ON
+-- The C compiler identification is GNU 13.3.0
+-- The CXX compiler identification is GNU 13.3.0
+-- The CUDA compiler identification is NVIDIA 13.0.88 with host compiler GNU 13.3.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Detecting CUDA compiler ABI info
+-- Detecting CUDA compiler ABI info - done
+-- Check for working CUDA compiler: /usr/local/cuda-13.0/bin/nvcc - skipped
+-- Detecting CUDA compile features
+-- Detecting CUDA compile features - done
+-- basalt: x86-64, AVX2 / AVX-512 CPU kernels; CUDA arch 120
+-- Found CUDAToolkit: /usr/local/cuda-13.0/targets/x86_64-linux/include;/usr/local/cuda-13.0/targets/x86_64-linux/include/cccl (found version "13.0.88")
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- basalt: CUDA arch 120
+-- basalt: models qwen35
+-- Configuring done (2.6s)
+-- Generating done (0.2s)
+-- Build files have been written to: /content/basalt_route_a_work/basalt_route_a/build
+
+[07:49:13] $ cmake --build /content/basalt_route_a_work/basalt_route_a/build --target basalt tree_e2e_cuda_test dense_ops_parity suffix_drafter_test draft_policy_test -j 48
+e_shared.dir/src/program/serve/request_prefill.cpp.o
+[ 92%] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/request_restore.cpp.o
+[ 92%] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/prompt_handles.cpp.o
+[ 94%] Building CXX object CMakeFiles/serve_shared.dir/src/program/serve/session_engine.cpp.o
+[ 94%] Building CXX object CMakeFiles/serve_shared.dir/src/program/cli/tokens.cpp.o
+[ 94%] Building CXX object CMakeFiles/serve_shared.dir/src/program/cli/help.cpp.o
+[ 94%] Linking CXX static library libmodel_qwen35.a
+[ 94%] Built target model_qwen35
+[ 94%] Building CXX object CMakeFiles/models.dir/src/models/builtin.cpp.o
+[ 94%] Linking CXX static library libmodels.a
+[ 94%] Built target models
+[ 94%] Linking CXX static library libserve_shared.a
+[ 94%] Built target serve_shared
+[ 94%] Building CXX object CMakeFiles/basalt.dir/src/program/generate.cpp.o
+[ 94%] Building CXX object CMakeFiles/basalt.dir/src/program/generate/adapter.cpp.o
+[ 97%] Building CXX object CMakeFiles/basalt.dir/src/program/generate/configure.cpp.o
+[ 97%] Building CXX object CMakeFiles/basalt.dir/src/program/cli/arguments.cpp.o
+[ 97%] Building CXX object CMakeFiles/basalt.dir/src/program/cli/serve.cpp.o
+[ 97%] Building CXX object CMakeFiles/basalt.dir/src/program/cli/startup.cpp.o
+[ 97%] Building CXX object CMakeFiles/basalt.dir/src/program/cli/gpu.cpp.o
+[100%] Linking CXX executable /content/basalt_route_a_work/basalt_route_a/bin/basalt
+[100%] Built target basalt
+[  0%] Built target spec
+[ 18%] Built target platform
+[ 27%] Built target model_file
+[ 54%] Built target core
+[100%] Built target kernels
+[100%] Building CXX object CMakeFiles/tree_e2e_cuda_test.dir/tests/kernels/tree_e2e_cuda_test.cpp.o
+[100%] Linking CXX executable tree_e2e_cuda_test
+[100%] Built target tree_e2e_cuda_test
+[ 18%] Built target platform
+[ 27%] Built target model_file
+[ 54%] Built target core
+[100%] Built target kernels
+[100%] Building CXX object CMakeFiles/dense_ops_parity.dir/tests/kernels/dense_ops_parity.cpp.o
+[100%] Linking CXX executable dense_ops_parity
+[100%] Built target dense_ops_parity
+Built target spec
+Building CXX object CMakeFiles/suffix_drafter_test.dir/tests/spec/suffix_drafter_test.cpp.o
+Linking CXX executable suffix_drafter_test
+Built target suffix_drafter_test
+[  0%] Built target spec
+[100%] Building CXX object CMakeFiles/draft_policy_test.dir/tests/spec/draft_policy_test.cpp.o
+[100%] Linking CXX executable draft_policy_test
+[100%] Built target draft_policy_test
+
+[07:50:27] Built Basalt SM120 Route A in 76.9s!
+[07:50:27] $ ctest --test-dir /content/basalt_route_a_work/basalt_route_a/build -R tree_e2e_cuda_test|dense_ops_parity|suffix_drafter_test|draft_policy_test --output-on-failure -V
+           ok
+112:   buckets are separate: short matches still not taken                ok
+112:   never beyond the window cap                                        ok
+112:   a mediocre lookup does not replace a strong MTP window             ok
+112:   an unmeasured size is probed for a confident lookup                ok
+112:   after the probes, the measured cost decides                        ok
+112:   a size measured long ago is probed again                           ok
+112:   drafter: a size measured dear is not taken at first                ok
+112:   drafter: accepted drafts fill the window once its cost is known    ok
+112:   drafter: the dear size's cost is measured again                    ok
+112:   drafter: middling chances stop at 2 or 3 rows                      ok
+112:   drafter: no deeper than the rows pay                               ok
+112:   drafter: an overstated chance is calibrated down                   ok
+112:   drafter: the window shrinks with the calibrated chance             ok
+112:   drafter: cheap rows take more drafts at the same chances           ok
+112:   drafter: never more rows than drafts + 1                           ok
+112:   drafter: never beyond the cap                                      ok
+112:   drafter: no drafts, one row                                        ok
+112:   drafter vs lookup: no proposal, the drafter's window               ok
+112:   drafter vs lookup: a long reliable copy takes a wide window        ok
+112:   drafter vs lookup: never beyond the cap                            ok
+112:   drafter vs lookup: a failing short copy loses to sure drafts       ok
+112:   (may_verify stopped 5014 of 16901 asks)
+112:   may_verify: a draft ruled out is in no window of any later chances ok
+112:   may_verify: the window of the drafts made is the full window       ok
+112:   may_verify: drafts are ruled out                                   ok
+112:   may_verify: a weak second draft is not made                        ok
+112:   may_verify: no draft past the drafts or the cap                    ok
+112:   untimed: the picks do not depend on the round times                ok
+112: PASS
+4/4 Test #112: draft_policy_test ................   Passed    0.01 sec
+
+The following tests passed:
+	dense_ops_parity
+	tree_e2e_cuda_test
+	suffix_drafter_test
+	draft_policy_test
+
+100% tests passed, 0 tests failed out of 4
+
+Label Time Summary:
+cpu    =   0.01 sec*proc (2 tests)
+gpu    =   1.58 sec*proc (2 tests)
+
+Total Test time (real) =   1.60 sec
+
+[07:50:28]   34: [PASS check] GDN tree_dev max_o_diff=0.000e+00  multi_layer_commit max_st_diff=0.000e+00
+[07:50:28]   34: [PASS check] GDN FUSED cluster tree max_y_diff=0.000e+00  bf16_mismatches=0
+[07:50:28]   34: [PASS check] GDN T=32 (n_slots=2, smem=76800B) FUSED max_y_diff=0.000e+00 bf16_mm=0 wide_commit(len=20) max_st_diff=0.000e+00
+[07:50:28]   34: [BENCH GDN T= 8] lin=17.5 us (48L=0.84 ms) | tree_s1(smem=32448B)=22.5 us (48L=1.08 ms) | tree_s2(smem=44736B)=22.5 us (48L=1.08 ms)
+[07:50:28]   34: [BENCH GDN T=16] lin=28.7 us (48L=1.38 ms) | tree_s1(smem=43136B)=37.0 us (48L=1.78 ms) | tree_s2(smem=55424B)=55.8 us (48L=2.68 ms)
+[07:50:28]   34: [BENCH GDN T=32] lin=0.0 us (48L=0.00 ms) | tree_s1(smem=64512B)=96.1 us (48L=4.61 ms) | tree_s2(smem=76800B)=95.9 us (48L=4.60 ms)
+[07:50:28]   34: [PASS check] GQA tree_mask max_diff=0.000e+00  kv_compact_mismatches=0
+[07:50:28]   34: [PASS check] GQA chunk-boundary(pos0=29) tree_mask max_diff=0.000e+00
+[07:50:28]   34: [PASS check] GQA T=32 (pos0=45, 2-chunk tail) max_diff=0.000e+00  kv_compact(keep=20)_mm=0
+[07:50:28]   34: [PASS check] GQA multi-layer INT8 kv_compact_mismatches=0
+[07:50:28]   34: [PASS check] GQA multi-layer NVFP4 kv_compact_mismatches=0
+[07:50:28]   34: [PASS check] LlrTreePlanner T<=16: T=8 has_branches=1 n_slots=1
+[07:50:28]   34: [PASS check] LlrTreePlanner outv spine harvest: next_T=8 found_del_spine=1
+[07:50:28]   34: ALL tree_e2e_cuda_test CHECKS PASSED!
+[07:50:28] Downloading jesdga/Qwen3.8-27B-Basalt/Qwen3.8-27B-QUASAR-NVFP4.basalt (19.70 GiB) -> /content/models/Qwen3.8-27B-QUASAR-NVFP4.basalt ...
+[07:50:43]   dl Qwen3.8-27B-QUASAR-NVFP4.basalt: 7.27/19.70 GiB (496 MB/s)
+[07:50:58]   dl Qwen3.8-27B-QUASAR-NVFP4.basalt: 12.05/19.70 GiB (411 MB/s)
+[07:51:13]   dl Qwen3.8-27B-QUASAR-NVFP4.basalt: 16.86/19.70 GiB (383 MB/s)
+[07:51:22] Downloaded Qwen3.8-27B-QUASAR-NVFP4.basalt in 53.9s (374 MB/s)
+[07:51:22] Starting plain_ar: /content/basalt_route_a_work/basalt_route_a/bin/basalt serve /content/models/Qwen3.8-27B-QUASAR-NVFP4.basalt --port 18080 --max-context 16384 --parallel 1 --request-lines --spec 0 | env={'BASALT_LLR_TREE': '0'}
+[07:51:27] Server plain_ar READY in 5.0s (model='Qwen3.8-27B QUASAR NVFP4')!
+[07:51:33]   [plain_ar              ] code_edit_1  (code_edit ):   84.81 tok/s (249 tok, 2936.1 ms)
+[07:51:36]   [plain_ar              ] code_edit_2  (code_edit ):   84.84 tok/s (256 tok, 3017.3 ms)
+[07:51:39]   [plain_ar              ] code_edit_3  (code_edit ):   84.89 tok/s (256 tok, 3015.8 ms)
+[07:51:42]   [plain_ar              ] humaneval_1  (humaneval ):   84.93 tok/s (256 tok, 3014.2 ms)
+[07:51:45]   [plain_ar              ] humaneval_2  (humaneval ):   84.93 tok/s (256 tok, 3014.4 ms)
+[07:51:48]   [plain_ar              ] humaneval_3  (humaneval ):   84.94 tok/s (256 tok, 3014.0 ms)
+[07:51:51]   [plain_ar              ] gsm8k_1      (gsm8k     ):   84.91 tok/s (256 tok, 3015.1 ms)
+[07:51:55]   [plain_ar              ] gsm8k_2      (gsm8k     ):   84.92 tok/s (256 tok, 3014.7 ms)
+[07:51:58]   [plain_ar              ] gsm8k_3      (gsm8k     ):   84.93 tok/s (256 tok, 3014.4 ms)
+[07:52:01]   [plain_ar              ] json_1       (structured):   84.93 tok/s (256 tok, 3014.4 ms)
+[07:52:04]   [plain_ar              ] json_2       (structured):   84.90 tok/s (256 tok, 3015.2 ms)
+[07:52:04] ==> [plain_ar] OVERALL: 84.90 tok/s (2809 tok / 33.09s) | cats={'code_edit': 84.85, 'humaneval': 84.93, 'gsm8k': 84.92, 'structured': 84.91}
+[07:52:07] Starting abba_chain16_1: /content/basalt_route_a_work/basalt_route_a/bin/basalt serve /content/models/Qwen3.8-27B-QUASAR-NVFP4.basalt --port 18080 --max-context 16384 --parallel 1 --request-lines --spec 16 | env={'BASALT_LLR_TREE': '0'}
+[07:52:12] Server abba_chain16_1 READY in 5.0s (model='Qwen3.8-27B QUASAR NVFP4')!
+[07:52:13]   [abba_chain16_1        ] code_edit_1  (code_edit ):  683.50 tok/s (249 tok,  364.3 ms)
+[07:52:14]   [abba_chain16_1        ] code_edit_2  (code_edit ):  476.46 tok/s (256 tok,  537.3 ms)
+[07:52:14]   [abba_chain16_1        ] code_edit_3  (code_edit ):  574.76 tok/s (256 tok,  445.4 ms)
+[07:52:15]   [abba_chain16_1        ] humaneval_1  (humaneval ):  285.05 tok/s (256 tok,  898.1 ms)
+[07:52:16]   [abba_chain16_1        ] humaneval_2  (humaneval ):  400.00 tok/s (256 tok,  640.0 ms)
+[07:52:16]   [abba_chain16_1        ] humaneval_3  (humaneval ):  449.36 tok/s (256 tok,  569.7 ms)
+[07:52:17]   [abba_chain16_1        ] gsm8k_1      (gsm8k     ):  456.98 tok/s (256 tok,  560.2 ms)
+[07:52:17]   [abba_chain16_1        ] gsm8k_2      (gsm8k     ):  442.37 tok/s (256 tok,  578.7 ms)
+[07:52:18]   [abba_chain16_1        ] gsm8k_3      (gsm8k     ):  477.88 tok/s (256 tok,  535.7 ms)
+[07:52:19]   [abba_chain16_1        ] json_1       (structured):  379.20 tok/s (256 tok,  675.1 ms)
+[07:52:19]   [abba_chain16_1        ] json_2       (structured):  418.03 tok/s (256 tok,  612.4 ms)
+[07:52:19] ==> [abba_chain16_1] OVERALL: 437.75 tok/s (2809 tok / 6.42s) | cats={'code_edit': 564.96, 'humaneval': 364.36, 'gsm8k': 458.62, 'structured': 397.67}
+[07:52:23] Starting abba_tree32_1: /content/basalt_route_a_work/basalt_route_a/bin/basalt serve /content/models/Qwen3.8-27B-QUASAR-NVFP4.basalt --port 18080 --max-context 16384 --parallel 1 --request-lines --spec 32 | env={'BASALT_LLR_TREE': '1', 'BASALT_LLR_TREE_LOG': '1'}
+[07:52:28] Server abba_tree32_1 READY in 5.0s (model='Qwen3.8-27B QUASAR NVFP4')!
+[07:52:29]   [abba_tree32_1         ] code_edit_1  (code_edit ):  670.08 tok/s (249 tok,  371.6 ms)
+[07:52:29]   [abba_tree32_1         ] code_edit_2  (code_edit ):  483.75 tok/s (256 tok,  529.2 ms)
+[07:52:30]   [abba_tree32_1         ] code_edit_3  (code_edit ):  607.64 tok/s (256 tok,  421.3 ms)
+[07:52:31]   [abba_tree32_1         ] humaneval_1  (humaneval ):  302.03 tok/s (256 tok,  847.6 ms)
+[07:52:31]   [abba_tree32_1         ] humaneval_2  (humaneval ):  382.32 tok/s (256 tok,  669.6 ms)
+[07:52:32]   [abba_tree32_1         ] humaneval_3  (humaneval ):  451.98 tok/s (256 tok,  566.4 ms)
+[07:52:32]   [abba_tree32_1         ] gsm8k_1      (gsm8k     ):  459.36 tok/s (256 tok,  557.3 ms)
+[07:52:33]   [abba_tree32_1         ] gsm8k_2      (gsm8k     ):  419.60 tok/s (256 tok,  610.1 ms)
+[07:52:34]   [abba_tree32_1         ] gsm8k_3      (gsm8k     ):  451.18 tok/s (256 tok,  567.4 ms)
+[07:52:34]   [abba_tree32_1         ] json_1       (structured):  387.23 tok/s (256 tok,  661.1 ms)
+[07:52:35]   [abba_tree32_1         ] json_2       (structured):  418.64 tok/s (256 tok,  611.5 ms)
+[07:52:35] ==> [abba_tree32_1] OVERALL: 438.01 tok/s (2809 tok / 6.41s) | cats={'code_edit': 575.6, 'humaneval': 368.59, 'gsm8k': 442.7, 'structured': 402.33}
+[07:52:35]   [abba_tree32_1] LLR Tree telemetry (14 requests):
+[07:52:35]     11-29 07:52:29 basalt llr_tree: windows=18 (tree=7 chain=11 t8=0 t16=15 t32=3) mean_T=18.67 mean_acc=11.89 branch_hits(sib=5 sfx=27 spine=0 ng3=0) max_slots=1 alpha(sib=0.878 sp=0.935) cost(c8=15.61 c16=17.64 c32=27.13 t8=15.93 t16=17.81 t32=25.63)
+[07:52:35]     11-29 07:52:29 basalt llr_tree: windows=29 (tree=22 chain=7 t8=0 t16=29 t32=0) mean_T=16.00 mean_acc=7.79 branch_hits(sib=15 sfx=26 spine=0 ng3=0) max_slots=1 alpha(sib=0.859 sp=0.883) cost(c8=15.61 c16=17.31 c32=27.13 t8=15.93 t16=17.97 t32=25.63)
+[07:52:35]     11-29 07:52:30 basalt llr_tree: windows=23 (tree=8 chain=15 t8=0 t16=22 t32=1) mean_T=16.70 mean_acc=10.09 branch_hits(sib=8 sfx=62 spine=0 ng3=0) max_slots=1 alpha(sib=0.891 sp=0.873) cost(c8=15.61 c16=17.13 c32=27.13 t8=15.93 t16=17.94 t32=25.64)
+[07:52:35]     11-29 07:52:31 basalt llr_tree: windows=47 (tree=38 chain=9 t8=1 t16=46 t32=0) mean_T=15.79 mean_acc=4.43 branch_hits(sib=44 sfx=0 spine=1 ng3=0) max_slots=1 alpha(sib=0.872 sp=0.775) cost(c8=15.69 c16=17.42 c32=27.13 t8=15.93 t16=17.54 t32=25.64)
+[07:52:35]     11-29 07:52:31 basalt llr_tree: windows=37 (tree=27 chain=10 t8=2 t16=35 t32=0) mean_T=15.57 mean_acc=5.89 branch_hits(sib=24 sfx=0 spine=1 ng3=0) max_slots=1 alpha(sib=0.864 sp=0.762) cost(c8=15.67 c16=17.28 c32=27.13 t8=15.93 t16=17.88 t32=25.64)
+[07:52:35]     11-29 07:52:32 basalt llr_tree: windows=31 (tree=23 chain=8 t8=0 t16=31 t32=0) mean_T=16.00 mean_acc=7.23 branch_hits(sib=11 sfx=0 spine=0 ng3=0) max_slots=1 alpha(sib=0.839 sp=0.731) cost(c8=15.67 c16=17.54 c32=27.13 t8=15.93 t16=17.59 t32=25.64)
+[07:52:35]     11-29 07:52:32 basalt llr_tree: windows=30 (tree=25 chain=5 t8=0 t16=29 t32=1) mean_T=16.53 mean_acc=7.50 branch_hits(sib=19 sfx=0 spine=0 ng3=0) max_slots=1 alpha(sib=0.894 sp=0.711) cost(c8=15.67 c16=17.62 c32=27.13 t8=15.93 t16=17.61 t32=25.66)
+[07:52:35]     11-29 07:52:33 basalt llr_tree: windows=33 (tree=26 chain=7 t8=0 t16=32 t32=1) mean_T=16.48 mean_acc=6.73 branch_hits(sib=16 sfx=0 spine=1 ng3=0) max_slots=1 alpha(sib=0.915 sp=0.746) cost(c8=15.67 c16=17.64 c32=27.13 t8=15.93 t16=17.57 t32=25.66)
+[07:52:35]     11-29 07:52:34 basalt llr_tree: windows=31 (tree=26 chain=5 t8=0 t16=31 t32=0) mean_T=16.00 mean_acc=7.23 branch_hits(sib=17 sfx=0 spine=0 ng3=0) max_slots=1 alpha(sib=0.889 sp=0.732) cost(c8=15.67 c16=17.66 c32=27.13 t8=15.93 t16=17.58 t32=25.66)
+[07:52:35]     11-29 07:52:34 basalt llr_tree: windows=36 (tree=30 chain=6 t8=0 t16=35 t32=1) mean_T=16.44 mean_acc=6.08 branch_hits(sib=30 sfx=9 spine=1 ng3=0) max_slots=1 alpha(sib=0.857 sp=0.772) cost(c8=15.67 c16=17.30 c32=27.13 t8=15.93 t16=17.58 t32=25.63)
+[07:52:35]     11-29 07:52:35 basalt llr_tree: windows=33 (tree=21 chain=12 t8=0 t16=31 t32=2) mean_T=16.94 mean_acc=6.73 branch_hits(sib=9 sfx=22 spine=0 ng3=1) max_slots=1 alpha(sib=0.871 sp=0.750) cost(c8=15.67 c16=16.97 c32=27.13 t8=15.93 t16=17.91 t32=25.70)
+[07:52:38] Starting abba_tree32_2: /content/basalt_route_a_work/basalt_route_a/bin/basalt serve /content/models/Qwen3.8-27B-QUASAR-NVFP4.basalt --port 18080 --max-context 16384 --parallel 1 --request-lines --spec 32 | env={'BASALT_LLR_TREE': '1', 'BASALT_LLR_TREE_LOG': '1'}
+[07:52:42] Server abba_tree32_2 READY in 4.0s (model='Qwen3.8-27B QUASAR NVFP4')!
+[07:52:43]   [abba_tree32_2         ] code_edit_1  (code_edit ):  654.57 tok/s (249 tok,  380.4 ms)
+[07:52:44]   [abba_tree32_2         ] code_edit_2  (code_edit ):  483.93 tok/s (256 tok,  529.0 ms)
+[07:52:44]   [abba_tree32_2         ] code_edit_3  (code_edit ):  607.64 tok/s (256 tok,  421.3 ms)
+[07:52:45]   [abba_tree32_2         ] humaneval_1  (humaneval ):  305.56 tok/s (256 tok,  837.8 ms)
+[07:52:46]   [abba_tree32_2         ] humaneval_2  (humaneval ):  382.43 tok/s (256 tok,  669.4 ms)
+[07:52:46]   [abba_tree32_2         ] humaneval_3  (humaneval ):  451.90 tok/s (256 tok,  566.5 ms)
+[07:52:47]   [abba_tree32_2         ] gsm8k_1      (gsm8k     ):  459.44 tok/s (256 tok,  557.2 ms)
+[07:52:48]   [abba_tree32_2         ] gsm8k_2      (gsm8k     ):  419.74 tok/s (256 tok,  609.9 ms)
+[07:52:48]   [abba_tree32_2         ] gsm8k_3      (gsm8k     ):  451.34 tok/s (256 tok,  567.2 ms)
+[07:52:49]   [abba_tree32_2         ] json_1       (structured):  391.92 tok/s (256 tok,  653.2 ms)
+[07:52:50]   [abba_tree32_2         ] json_2       (structured):  418.57 tok/s (256 tok,  611.6 ms)
+[07:52:50] ==> [abba_tree32_2] OVERALL: 438.67 tok/s (2809 tok / 6.40s) | cats={'code_edit': 571.88, 'humaneval': 370.35, 'gsm8k': 442.83, 'structured': 404.81}
+[07:52:50]   [abba_tree32_2] LLR Tree telemetry (14 requests):
+[07:52:50]     11-29 07:52:43 basalt llr_tree: windows=19 (tree=6 chain=13 t8=0 t16=17 t32=2) mean_T=17.68 mean_acc=11.79 branch_hits(sib=7 sfx=27 spine=0 ng3=0) max_slots=1 alpha(sib=0.884 sp=0.935) cost(c8=15.62 c16=17.58 c32=27.15 t8=15.91 t16=17.81 t32=25.59)
+[07:52:50]     11-29 07:52:44 basalt llr_tree: windows=29 (tree=22 chain=7 t8=0 t16=29 t32=0) mean_T=16.00 mean_acc=7.79 branch_hits(sib=15 sfx=26 spine=0 ng3=0) max_slots=1 alpha(sib=0.862 sp=0.873) cost(c8=15.62 c16=17.28 c32=27.15 t8=15.91 t16=17.96 t32=25.59)
+[07:52:50]     11-29 07:52:44 basalt llr_tree: windows=23 (tree=8 chain=15 t8=0 t16=22 t32=1) mean_T=16.70 mean_acc=10.09 branch_hits(sib=8 sfx=62 spine=0 ng3=0) max_slots=1 alpha(sib=0.894 sp=0.864) cost(c8=15.62 c16=17.13 c32=27.15 t8=15.91 t16=17.94 t32=25.62)
+[07:52:50]     11-29 07:52:45 basalt llr_tree: windows=46 (tree=37 chain=9 t8=1 t16=44 t32=1) mean_T=16.11 mean_acc=4.54 branch_hits(sib=42 sfx=0 spine=1 ng3=0) max_slots=1 alpha(sib=0.871 sp=0.777) cost(c8=15.68 c16=17.44 c32=27.15 t8=15.91 t16=17.52 t32=25.62)
+[07:52:50]     11-29 07:52:46 basalt llr_tree: windows=37 (tree=27 chain=10 t8=2 t16=35 t32=0) mean_T=15.57 mean_acc=5.89 branch_hits(sib=24 sfx=0 spine=1 ng3=0) max_slots=1 alpha(sib=0.863 sp=0.761) cost(c8=15.68 c16=17.29 c32=27.15 t8=15.91 t16=17.88 t32=25.62)
+[07:52:50]     11-29 07:52:46 basalt llr_tree: windows=31 (tree=23 chain=8 t8=0 t16=31 t32=0) mean_T=16.00 mean_acc=7.23 branch_hits(sib=11 sfx=0 spine=0 ng3=0) max_slots=1 alpha(sib=0.839 sp=0.730) cost(c8=15.68 c16=17.54 c32=27.15 t8=15.91 t16=17.59 t32=25.62)
+[07:52:50]     11-29 07:52:47 basalt llr_tree: windows=30 (tree=25 chain=5 t8=0 t16=29 t32=1) mean_T=16.53 mean_acc=7.50 branch_hits(sib=19 sfx=0 spine=0 ng3=0) max_slots=1 alpha(sib=0.880 sp=0.705) cost(c8=15.68 c16=17.62 c32=27.15 t8=15.91 t16=17.60 t32=25.68)
+[07:52:50]     11-29 07:52:48 basalt llr_tree: windows=33 (tree=26 chain=7 t8=0 t16=32 t32=1) mean_T=16.48 mean_acc=6.73 branch_hits(sib=16 sfx=0 spine=1 ng3=0) max_slots=1 alpha(sib=0.908 sp=0.742) cost(c8=15.68 c16=17.64 c32=27.15 t8=15.91 t16=17.56 t32=25.71)
+[07:52:50]     11-29 07:52:48 basalt llr_tree: windows=31 (tree=26 chain=5 t8=0 t16=31 t32=0) mean_T=16.00 mean_acc=7.23 branch_hits(sib=17 sfx=0 spine=0 ng3=0) max_slots=1 alpha(sib=0.884 sp=0.728) cost(c8=15.68 c16=17.65 c32=27.15 t8=15.91 t16=17.57 t32=25.71)
+[07:52:50]     11-29 07:52:49 basalt llr_tree: windows=36 (tree=30 chain=6 t8=0 t16=36 t32=0) mean_T=16.00 mean_acc=6.08 branch_hits(sib=30 sfx=9 spine=1 ng3=0) max_slots=1 alpha(sib=0.855 sp=0.772) cost(c8=15.68 c16=17.29 c32=27.15 t8=15.91 t16=17.58 t32=25.71)
+[07:52:50]     11-29 07:52:50 basalt llr_tree: windows=33 (tree=21 chain=12 t8=0 t16=31 t32=2) mean_T=16.94 mean_acc=6.73 branch_hits(sib=9 sfx=22 spine=0 ng3=1) max_slots=1 alpha(sib=0.869 sp=0.750) cost(c8=15.68 c16=16.97 c32=27.15 t8=15.91 t16=17.90 t32=25.76)
+[07:52:53] Starting abba_chain16_2: /content/basalt_route_a_work/basalt_route_a/bin/basalt serve /content/models/Qwen3.8-27B-QUASAR-NVFP4.basalt --port 18080 --max-context 16384 --parallel 1 --request-lines --spec 16 | env={'BASALT_LLR_TREE': '0'}
+[07:52:57] Server abba_chain16_2 READY in 4.0s (model='Qwen3.8-27B QUASAR NVFP4')!
+[07:52:58]   [abba_chain16_2        ] code_edit_1  (code_edit ):  683.50 tok/s (249 tok,  364.3 ms)
+[07:52:58]   [abba_chain16_2        ] code_edit_2  (code_edit ):  476.37 tok/s (256 tok,  537.4 ms)
+[07:52:59]   [abba_chain16_2        ] code_edit_3  (code_edit ):  574.76 tok/s (256 tok,  445.4 ms)
+[07:53:00]   [abba_chain16_2        ] humaneval_1  (humaneval ):  285.01 tok/s (256 tok,  898.2 ms)
+[07:53:01]   [abba_chain16_2        ] humaneval_2  (humaneval ):  400.00 tok/s (256 tok,  640.0 ms)
+[07:53:01]   [abba_chain16_2        ] humaneval_3  (humaneval ):  449.60 tok/s (256 tok,  569.4 ms)
+[07:53:02]   [abba_chain16_2        ] gsm8k_1      (gsm8k     ):  457.22 tok/s (256 tok,  559.9 ms)
+[07:53:02]   [abba_chain16_2        ] gsm8k_2      (gsm8k     ):  442.68 tok/s (256 tok,  578.3 ms)
+[07:53:03]   [abba_chain16_2        ] gsm8k_3      (gsm8k     ):  478.06 tok/s (256 tok,  535.5 ms)
+[07:53:04]   [abba_chain16_2        ] json_1       (structured):  379.26 tok/s (256 tok,  675.0 ms)
+[07:53:04]   [abba_chain16_2        ] json_2       (structured):  418.16 tok/s (256 tok,  612.2 ms)
+[07:53:04] ==> [abba_chain16_2] OVERALL: 437.84 tok/s (2809 tok / 6.42s) | cats={'code_edit': 564.92, 'humaneval': 364.4, 'gsm8k': 458.86, 'structured': 397.76}
+[07:53:08] Starting ablation_tree16: /content/basalt_route_a_work/basalt_route_a/bin/basalt serve /content/models/Qwen3.8-27B-QUASAR-NVFP4.basalt --port 18080 --max-context 16384 --parallel 1 --request-lines --spec 16 | env={'BASALT_LLR_TREE': '1', 'BASALT_LLR_TREE_LOG': '1'}
+[07:53:12] Server ablation_tree16 READY in 4.0s (model='Qwen3.8-27B QUASAR NVFP4')!
+[07:53:13]   [ablation_tree16       ] code_edit_1  (code_edit ):  675.53 tok/s (249 tok,  368.6 ms)
+[07:53:13]   [ablation_tree16       ] code_edit_2  (code_edit ):  482.38 tok/s (256 tok,  530.7 ms)
+[07:53:14]   [ablation_tree16       ] code_edit_3  (code_edit ):  620.16 tok/s (256 tok,  412.8 ms)
+[07:53:14]   [ablation_tree16       ] humaneval_1  (humaneval ):  314.81 tok/s (256 tok,  813.2 ms)
+[07:53:15]   [ablation_tree16       ] humaneval_2  (humaneval ):  381.86 tok/s (256 tok,  670.4 ms)
+[07:53:16]   [ablation_tree16       ] humaneval_3  (humaneval ):  452.78 tok/s (256 tok,  565.4 ms)
+[07:53:16]   [ablation_tree16       ] gsm8k_1      (gsm8k     ):  466.05 tok/s (256 tok,  549.3 ms)
+[07:53:17]   [ablation_tree16       ] gsm8k_2      (gsm8k     ):  425.96 tok/s (256 tok,  601.0 ms)
+[07:53:17]   [ablation_tree16       ] gsm8k_3      (gsm8k     ):  483.47 tok/s (256 tok,  529.5 ms)
+[07:53:18]   [ablation_tree16       ] json_1       (structured):  401.82 tok/s (256 tok,  637.1 ms)
+[07:53:19]   [ablation_tree16       ] json_2       (structured):  427.88 tok/s (256 tok,  598.3 ms)
+[07:53:19] ==> [ablation_tree16] OVERALL: 447.56 tok/s (2809 tok / 6.28s) | cats={'code_edit': 579.99, 'humaneval': 374.82, 'gsm8k': 457.2, 'structured': 414.44}
+[07:53:19]   [ablation_tree16] LLR Tree telemetry (14 requests):
+[07:53:19]     11-29 07:53:13 basalt llr_tree: windows=19 (tree=9 chain=10 t8=0 t16=19 t32=0) mean_T=16.00 mean_acc=11.79 branch_hits(sib=2 sfx=12 spine=0 ng3=0) max_slots=1 alpha(sib=0.858 sp=0.960) cost(c8=15.61 c16=17.55 c32=24.20 t8=15.92 t16=17.72 t32=24.98)
+[07:53:19]     11-29 07:53:13 basalt llr_tree: windows=29 (tree=24 chain=5 t8=0 t16=29 t32=0) mean_T=16.00 mean_acc=7.79 branch_hits(sib=15 sfx=14 spine=0 ng3=0) max_slots=1 alpha(sib=0.864 sp=0.873) cost(c8=15.61 c16=17.39 c32=24.20 t8=15.92 t16=17.97 t32=24.98)
+[07:53:19]     11-29 07:53:14 basalt llr_tree: windows=23 (tree=7 chain=16 t8=0 t16=23 t32=0) mean_T=16.00 mean_acc=10.09 branch_hits(sib=8 sfx=62 spine=0 ng3=0) max_slots=1 alpha(sib=0.894 sp=0.864) cost(c8=15.61 c16=17.17 c32=24.20 t8=15.92 t16=17.94 t32=24.98)
+[07:53:19]     11-29 07:53:14 basalt llr_tree: windows=45 (tree=39 chain=6 t8=1 t16=44 t32=0) mean_T=15.78 mean_acc=4.67 branch_hits(sib=39 sfx=0 spine=1 ng3=0) max_slots=1 alpha(sib=0.855 sp=0.763) cost(c8=15.65 c16=17.42 c32=24.20 t8=15.92 t16=17.53 t32=24.98)
+[07:53:19]     11-29 07:53:15 basalt llr_tree: windows=37 (tree=28 chain=9 t8=1 t16=36 t32=0) mean_T=15.78 mean_acc=5.89 branch_hits(sib=28 sfx=0 spine=1 ng3=0) max_slots=1 alpha(sib=0.867 sp=0.756) cost(c8=15.68 c16=17.27 c32=24.20 t8=15.92 t16=17.88 t32=24.98)
+[07:53:19]     11-29 07:53:16 basalt llr_tree: windows=31 (tree=22 chain=9 t8=0 t16=31 t32=0) mean_T=16.00 mean_acc=7.23 branch_hits(sib=14 sfx=0 spine=0 ng3=0) max_slots=1 alpha(sib=0.847 sp=0.729) cost(c8=15.68 c16=17.58 c32=24.20 t8=15.92 t16=17.56 t32=24.98)
+[07:53:19]     11-29 07:53:16 basalt llr_tree: windows=30 (tree=26 chain=4 t8=0 t16=30 t32=0) mean_T=16.00 mean_acc=7.50 branch_hits(sib=19 sfx=0 spine=0 ng3=0) max_slots=1 alpha(sib=0.884 sp=0.707) cost(c8=15.68 c16=17.63 c32=24.20 t8=15.92 t16=17.63 t32=24.98)
+[07:53:19]     11-29 07:53:17 basalt llr_tree: windows=33 (tree=25 chain=8 t8=0 t16=33 t32=0) mean_T=16.00 mean_acc=6.73 branch_hits(sib=16 sfx=0 spine=1 ng3=0) max_slots=1 alpha(sib=0.910 sp=0.743) cost(c8=15.68 c16=17.31 c32=24.20 t8=15.92 t16=17.91 t32=24.98)
+[07:53:19]     11-29 07:53:17 basalt llr_tree: windows=29 (tree=19 chain=10 t8=0 t16=29 t32=0) mean_T=16.00 mean_acc=7.79 branch_hits(sib=15 sfx=0 spine=0 ng3=0) max_slots=1 alpha(sib=0.886 sp=0.729) cost(c8=15.68 c16=17.26 c32=24.20 t8=15.92 t16=17.93 t32=24.98)
+[07:53:19]     11-29 07:53:18 basalt llr_tree: windows=35 (tree=27 chain=8 t8=0 t16=35 t32=0) mean_T=15.97 mean_acc=6.29 branch_hits(sib=30 sfx=0 spine=0 ng3=0) max_slots=1 alpha(sib=0.880 sp=0.726) cost(c8=15.68 c16=17.22 c32=24.20 t8=15.92 t16=17.93 t32=24.98)
+[07:53:19]     11-29 07:53:19 basalt llr_tree: windows=33 (tree=21 chain=12 t8=0 t16=33 t32=0) mean_T=15.91 mean_acc=6.73 branch_hits(sib=7 sfx=8 spine=0 ng3=1) max_slots=1 alpha(sib=0.892 sp=0.715) cost(c8=15.68 c16=17.51 c32=24.20 t8=15.92 t16=17.55 t32=24.98)
+[07:53:22] Starting ablation_tree16_narrow: /content/basalt_route_a_work/basalt_route_a/bin/basalt serve /content/models/Qwen3.8-27B-QUASAR-NVFP4.basalt --port 18080 --max-context 16384 --parallel 1 --request-lines --spec 16 | env={'BASALT_LLR_TREE': '1', 'BASALT_LLR_TREE_WIDE': '0', 'BASALT_LLR_TREE_LOG': '1'}
+[07:53:26] Server ablation_tree16_narrow READY in 4.0s (model='Qwen3.8-27B QUASAR NVFP4')!
+[07:53:27]   [ablation_tree16_narrow] code_edit_1  (code_edit ):  653.20 tok/s (249 tok,  381.2 ms)
+[07:53:28]   [ablation_tree16_narrow] code_edit_2  (code_edit ):  478.59 tok/s (256 tok,  534.9 ms)
+[07:53:28]   [ablation_tree16_narrow] code_edit_3  (code_edit ):  581.69 tok/s (256 tok,  440.1 ms)
+[07:53:29]   [ablation_tree16_narrow] humaneval_1  (humaneval ):  298.16 tok/s (256 tok,  858.6 ms)
+[07:53:30]   [ablation_tree16_narrow] humaneval_2  (humaneval ):  376.25 tok/s (256 tok,  680.4 ms)
+[07:53:30]   [ablation_tree16_narrow] humaneval_3  (humaneval ):  430.04 tok/s (256 tok,  595.3 ms)
+[07:53:31]   [ablation_tree16_narrow] gsm8k_1      (gsm8k     ):  456.82 tok/s (256 tok,  560.4 ms)
+[07:53:32]   [ablation_tree16_narrow] gsm8k_2      (gsm8k     ):  427.81 tok/s (256 tok,  598.4 ms)
+[07:53:32]   [ablation_tree16_narrow] gsm8k_3      (gsm8k     ):  505.03 tok/s (256 tok,  506.9 ms)
+[07:53:33]   [ablation_tree16_narrow] json_1       (structured):  408.29 tok/s (256 tok,  627.0 ms)
+[07:53:33]   [ablation_tree16_narrow] json_2       (structured):  433.24 tok/s (256 tok,  590.9 ms)
+[07:53:33] ==> [ablation_tree16_narrow] OVERALL: 440.69 tok/s (2809 tok / 6.37s) | cats={'code_edit': 561.13, 'humaneval': 359.84, 'gsm8k': 461.07, 'structured': 420.4}
+[07:53:33]   [ablation_tree16_narrow] LLR Tree telemetry (14 requests):
+[07:53:33]     11-29 07:53:27 basalt llr_tree: windows=20 (tree=12 chain=8 t8=1 t16=19 t32=0) mean_T=15.40 mean_acc=10.60 branch_hits(sib=2 sfx=15 spine=0 ng3=0) max_slots=1 alpha(sib=0.858 sp=0.973) cost(c8=15.86 c16=17.47 c32=24.17 t8=15.56 t16=17.70 t32=24.95)
+[07:53:33]     11-29 07:53:28 basalt llr_tree: windows=30 (tree=18 chain=12 t8=4 t16=26 t32=0) mean_T=14.93 mean_acc=7.50 branch_hits(sib=13 sfx=14 spine=0 ng3=0) max_slots=1 alpha(sib=0.845 sp=0.902) cost(c8=15.68 c16=17.22 c32=24.17 t8=15.54 t16=17.81 t32=24.95)
+[07:53:33]     11-29 07:53:28 basalt llr_tree: windows=25 (tree=9 chain=16 t8=3 t16=22 t32=0) mean_T=15.04 mean_acc=9.20 branch_hits(sib=11 sfx=70 spine=0 ng3=0) max_slots=1 alpha(sib=0.892 sp=0.892) cost(c8=15.66 c16=16.99 c32=24.17 t8=15.54 t16=17.85 t32=24.95)
+[07:53:33]     11-29 07:53:29 basalt llr_tree: windows=49 (tree=35 chain=14 t8=8 t16=41 t32=0) mean_T=14.69 mean_acc=4.20 branch_hits(sib=33 sfx=2 spine=0 ng3=1) max_slots=1 alpha(sib=0.853 sp=0.762) cost(c8=15.56 c16=17.32 c32=24.17 t8=15.52 t16=17.32 t32=24.95)
+[07:53:33]     11-29 07:53:30 basalt llr_tree: windows=38 (tree=30 chain=8 t8=2 t16=36 t32=0) mean_T=15.50 mean_acc=5.71 branch_hits(sib=34 sfx=0 spine=1 ng3=0) max_slots=1 alpha(sib=0.927 sp=0.776) cost(c8=15.54 c16=17.17 c32=24.17 t8=15.52 t16=17.67 t32=24.95)
+[07:53:33]     11-29 07:53:30 basalt llr_tree: windows=33 (tree=24 chain=9 t8=1 t16=32 t32=0) mean_T=15.76 mean_acc=6.73 branch_hits(sib=17 sfx=3 spine=0 ng3=0) max_slots=1 alpha(sib=0.889 sp=0.749) cost(c8=15.55 c16=17.42 c32=24.17 t8=15.52 t16=17.49 t32=24.95)
+[07:53:33]     11-29 07:53:31 basalt llr_tree: windows=31 (tree=25 chain=6 t8=1 t16=30 t32=0) mean_T=15.68 mean_acc=7.23 branch_hits(sib=15 sfx=2 spine=0 ng3=0) max_slots=1 alpha(sib=0.876 sp=0.731) cost(c8=15.54 c16=17.55 c32=24.17 t8=15.52 t16=17.54 t32=24.95)
+[07:53:33]     11-29 07:53:32 basalt llr_tree: windows=33 (tree=30 chain=3 t8=0 t16=33 t32=0) mean_T=15.97 mean_acc=6.73 branch_hits(sib=15 sfx=0 spine=0 ng3=0) max_slots=1 alpha(sib=0.902 sp=0.713) cost(c8=15.54 c16=17.58 c32=24.17 t8=15.52 t16=17.55 t32=24.95)
+[07:53:33]     11-29 07:53:32 basalt llr_tree: windows=28 (tree=17 chain=11 t8=1 t16=27 t32=0) mean_T=15.68 mean_acc=8.11 branch_hits(sib=7 sfx=0 spine=0 ng3=0) max_slots=1 alpha(sib=0.896 sp=0.713) cost(c8=15.54 c16=17.25 c32=24.17 t8=15.52 t16=17.82 t32=24.95)
+[07:53:33]     11-29 07:53:33 basalt llr_tree: windows=35 (tree=25 chain=10 t8=2 t16=33 t32=0) mean_T=15.51 mean_acc=6.29 branch_hits(sib=18 sfx=9 spine=0 ng3=0) max_slots=1 alpha(sib=0.893 sp=0.708) cost(c8=15.54 c16=17.02 c32=24.17 t8=15.52 t16=17.75 t32=24.95)
+[07:53:33]     11-29 07:53:33 basalt llr_tree: windows=33 (tree=18 chain=15 t8=1 t16=32 t32=0) mean_T=15.73 mean_acc=6.73 branch_hits(sib=5 sfx=24 spine=2 ng3=1) max_slots=1 alpha(sib=0.876 sp=0.801) cost(c8=15.54 c16=17.14 c32=24.17 t8=15.52 t16=17.67 t32=24.95)
+[07:53:37] Starting ablation_tree32_narrow: /content/basalt_route_a_work/basalt_route_a/bin/basalt serve /content/models/Qwen3.8-27B-QUASAR-NVFP4.basalt --port 18080 --max-context 16384 --parallel 1 --request-lines --spec 32 | env={'BASALT_LLR_TREE': '1', 'BASALT_LLR_TREE_WIDE': '0', 'BASALT_LLR_TREE_LOG': '1'}
+[07:53:42] Server ablation_tree32_narrow READY in 5.0s (model='Qwen3.8-27B QUASAR NVFP4')!
+[07:53:43]   [ablation_tree32_narrow] code_edit_1  (code_edit ):  637.81 tok/s (249 tok,  390.4 ms)
+[07:53:43]   [ablation_tree32_narrow] code_edit_2  (code_edit ):  458.86 tok/s (256 tok,  557.9 ms)
+[07:53:44]   [ablation_tree32_narrow] code_edit_3  (code_edit ):  673.86 tok/s (256 tok,  379.9 ms)
+[07:53:45]   [ablation_tree32_narrow] humaneval_1  (humaneval ):  304.87 tok/s (256 tok,  839.7 ms)
+[07:53:45]   [ablation_tree32_narrow] humaneval_2  (humaneval ):  375.70 tok/s (256 tok,  681.4 ms)
+[07:53:46]   [ablation_tree32_narrow] humaneval_3  (humaneval ):  428.74 tok/s (256 tok,  597.1 ms)
+[07:53:47]   [ablation_tree32_narrow] gsm8k_1      (gsm8k     ):  430.18 tok/s (256 tok,  595.1 ms)
+[07:53:47]   [ablation_tree32_narrow] gsm8k_2      (gsm8k     ):  421.89 tok/s (256 tok,  606.8 ms)
+[07:53:48]   [ablation_tree32_narrow] gsm8k_3      (gsm8k     ):  486.51 tok/s (256 tok,  526.2 ms)
+[07:53:48]   [ablation_tree32_narrow] json_1       (structured):  408.10 tok/s (256 tok,  627.3 ms)
+[07:53:49]   [ablation_tree32_narrow] json_2       (structured):  420.36 tok/s (256 tok,  609.0 ms)
+[07:53:49] ==> [ablation_tree32_narrow] OVERALL: 438.17 tok/s (2809 tok / 6.41s) | cats={'code_edit': 572.96, 'humaneval': 362.57, 'gsm8k': 444.42, 'structured': 414.14}
+[07:53:49]   [ablation_tree32_narrow] LLR Tree telemetry (14 requests):
+[07:53:49]     11-29 07:53:43 basalt llr_tree: windows=20 (tree=7 chain=13 t8=2 t16=16 t32=2) mean_T=16.80 mean_acc=10.60 branch_hits(sib=7 sfx=25 spine=0 ng3=0) max_slots=1 alpha(sib=0.884 sp=1.000) cost(c8=15.74 c16=17.25 c32=23.28 t8=15.55 t16=17.75 t32=26.33)
+[07:53:49]     11-29 07:53:43 basalt llr_tree: windows=31 (tree=18 chain=13 t8=3 t16=27 t32=1) mean_T=15.74 mean_acc=7.23 branch_hits(sib=13 sfx=38 spine=0 ng3=0) max_slots=1 alpha(sib=0.861 sp=0.924) cost(c8=15.67 c16=17.03 c32=24.51 t8=15.55 t16=17.74 t32=26.33)
+[07:53:49]     11-29 07:53:44 basalt llr_tree: windows=20 (tree=8 chain=12 t8=1 t16=17 t32=2) mean_T=17.20 mean_acc=11.75 branch_hits(sib=16 sfx=64 spine=0 ng3=0) max_slots=1 alpha(sib=0.921 sp=0.902) cost(c8=15.64 c16=17.00 c32=26.54 t8=15.55 t16=17.84 t32=26.33)
+[07:53:49]     11-29 07:53:45 basalt llr_tree: windows=48 (tree=31 chain=17 t8=8 t16=40 t32=0) mean_T=14.67 mean_acc=4.31 branch_hits(sib=32 sfx=8 spine=0 ng3=1) max_slots=1 alpha(sib=0.858 sp=0.776) cost(c8=15.38 c16=17.42 c32=26.54 t8=15.55 t16=17.34 t32=26.33)
+[07:53:49]     11-29 07:53:45 basalt llr_tree: windows=38 (tree=30 chain=8 t8=2 t16=36 t32=0) mean_T=15.50 mean_acc=5.71 branch_hits(sib=33 sfx=0 spine=1 ng3=0) max_slots=1 alpha(sib=0.931 sp=0.786) cost(c8=15.41 c16=17.21 c32=26.54 t8=15.55 t16=17.68 t32=26.33)
+[07:53:49]     11-29 07:53:46 basalt llr_tree: windows=33 (tree=26 chain=7 t8=1 t16=32 t32=0) mean_T=15.76 mean_acc=6.73 branch_hits(sib=13 sfx=3 spine=0 ng3=0) max_slots=1 alpha(sib=0.900 sp=0.766) cost(c8=15.43 c16=17.42 c32=26.54 t8=15.55 t16=17.49 t32=26.33)
+[07:53:49]     11-29 07:53:47 basalt llr_tree: windows=33 (tree=28 chain=5 t8=1 t16=32 t32=0) mean_T=15.70 mean_acc=6.73 branch_hits(sib=16 sfx=3 spine=0 ng3=0) max_slots=1 alpha(sib=0.883 sp=0.748) cost(c8=15.44 c16=17.56 c32=26.54 t8=15.55 t16=17.47 t32=26.33)
+[07:53:49]     11-29 07:53:47 basalt llr_tree: windows=33 (tree=29 chain=4 t8=0 t16=32 t32=1) mean_T=16.45 mean_acc=6.73 branch_hits(sib=12 sfx=0 spine=0 ng3=0) max_slots=2 alpha(sib=0.897 sp=0.737) cost(c8=15.44 c16=17.60 c32=26.54 t8=15.55 t16=17.49 t32=26.33)
+[07:53:49]     11-29 07:53:48 basalt llr_tree: windows=29 (tree=21 chain=8 t8=1 t16=28 t32=0) mean_T=15.72 mean_acc=7.79 branch_hits(sib=10 sfx=0 spine=1 ng3=0) max_slots=1 alpha(sib=0.850 sp=0.788) cost(c8=15.46 c16=17.25 c32=26.54 t8=15.55 t16=17.83 t32=26.33)
+[07:53:49]     11-29 07:53:48 basalt llr_tree: windows=35 (tree=28 chain=7 t8=2 t16=33 t32=0) mean_T=15.51 mean_acc=6.29 branch_hits(sib=18 sfx=11 spine=0 ng3=0) max_slots=1 alpha(sib=0.867 sp=0.783) cost(c8=15.48 c16=17.44 c32=26.54 t8=15.55 t16=17.23 t32=26.33)
+[07:53:49]     11-29 07:53:49 basalt llr_tree: windows=34 (tree=23 chain=11 t8=0 t16=34 t32=0) mean_T=15.91 mean_acc=6.50 branch_hits(sib=5 sfx=39 spine=2 ng3=1) max_slots=1 alpha(sib=0.874 sp=0.851) cost(c8=15.48 c16=17.11 c32=26.54 t8=15.55 t16=17.63 t32=26.33)
+[07:53:52] Starting ablation_chain32: /content/basalt_route_a_work/basalt_route_a/bin/basalt serve /content/models/Qwen3.8-27B-QUASAR-NVFP4.basalt --port 18080 --max-context 16384 --parallel 1 --request-lines --spec 32 | env={'BASALT_LLR_TREE': '0'}
+[07:53:56] Server ablation_chain32 READY in 4.0s (model='Qwen3.8-27B QUASAR NVFP4')!
+[07:53:57]   [ablation_chain32      ] code_edit_1  (code_edit ):  658.56 tok/s (249 tok,  378.1 ms)
+[07:53:58]   [ablation_chain32      ] code_edit_2  (code_edit ):  462.43 tok/s (256 tok,  553.6 ms)
+[07:53:58]   [ablation_chain32      ] code_edit_3  (code_edit ):  535.01 tok/s (256 tok,  478.5 ms)
+[07:53:59]   [ablation_chain32      ] humaneval_1  (humaneval ):  281.20 tok/s (256 tok,  910.4 ms)
+[07:54:00]   [ablation_chain32      ] humaneval_2  (humaneval ):  383.29 tok/s (256 tok,  667.9 ms)
+[07:54:01]   [ablation_chain32      ] humaneval_3  (humaneval ):  448.18 tok/s (256 tok,  571.2 ms)
+[07:54:01]   [ablation_chain32      ] gsm8k_1      (gsm8k     ):  464.95 tok/s (256 tok,  550.6 ms)
+[07:54:02]   [ablation_chain32      ] gsm8k_2      (gsm8k     ):  442.68 tok/s (256 tok,  578.3 ms)
+[07:54:02]   [ablation_chain32      ] gsm8k_3      (gsm8k     ):  494.11 tok/s (256 tok,  518.1 ms)
+[07:54:03]   [ablation_chain32      ] json_1       (structured):  381.12 tok/s (256 tok,  671.7 ms)
+[07:54:04]   [ablation_chain32      ] json_2       (structured):  409.53 tok/s (256 tok,  625.1 ms)
+[07:54:04] ==> [ablation_chain32] OVERALL: 431.92 tok/s (2809 tok / 6.50s) | cats={'code_edit': 539.64, 'humaneval': 357.29, 'gsm8k': 466.3, 'structured': 394.82}
+[07:54:07]   [AUDIT Upstream 1D Chain (--spec 16) vs Plain AR] Exact match: 11/11 prompts (100% BIT-EXACT!)
+[07:54:07]   [AUDIT SM120 3-Regime Tree (--spec 32) vs Plain AR] Exact match: 11/11 prompts (100% BIT-EXACT!)
+[07:54:07]   [AUDIT SM120 3-Regime Tree (--spec 32) vs Chain16] Exact match: 11/11 prompts (100% BIT-EXACT!)
+[07:54:07]   [AUDIT SM120 2-Regime Tree (--spec 16) vs Plain AR] Exact match: 11/11 prompts (100% BIT-EXACT!)
+[07:54:07]   [AUDIT SM120 Tree16 (width=8) vs Plain AR] Exact match: 11/11 prompts (100% BIT-EXACT!)
+[07:54:07]   [AUDIT SM120 Tree32 (width=8) vs Plain AR] Exact match: 11/11 prompts (100% BIT-EXACT!)
+[07:54:07]   [AUDIT 1D Chain (--spec 32) vs Plain AR] Exact match: 11/11 prompts (100% BIT-EXACT!)
+[07:54:07] === FINAL ROUTE A SUMMARY ===
+{
+  "ar_tps": 84.9,
+  "chain16_abba_tps": 437.79,
+  "chain32_tps": 431.92,
+  "tree16_tps": 447.56,
+  "tree16_vs_chain16_pct": 2.23,
+  "tree16_narrow_tps": 440.69,
+  "tree32_abba_tps": 438.34,
+  "tree32_vs_chain16_pct": 0.12,
+  "tree32_vs_chain32_pct": 1.49,
+  "tree32_vs_ar_x": 5.16,
+  "tree32_narrow_tps": 438.17,
+  "tree32_narrow_vs_chain16_pct": 0.09,
+  "categories": {
+    "code_edit": {
+      "ar": 84.85,
+      "chain16_abba": 564.94,
+      "chain32": 539.64,
+      "tree16": 579.99,
+      "tree16_vs_chain16_pct": 2.66,
+      "tree16_narrow": 561.13,
+      "tree32_abba": 573.74,
+      "tree32_vs_chain16_pct": 1.56,
+      "tree32_vs_chain32_pct": 6.32,
+      "tree32_narrow": 572.96,
+      "tree32_narrow_vs_chain16_pct": 1.42
+    },
+    "humaneval": {
+      "ar": 84.93,
+      "chain16_abba": 364.38,
+      "chain32": 357.29,
+      "tree16": 374.82,
+      "tree16_vs_chain16_pct": 2.86,
+      "tree16_narrow": 359.84,
+      "tree32_abba": 369.47,
+      "tree32_vs_chain16_pct": 1.4,
+      "tree32_vs_chain32_pct": 3.41,
+      "tree32_narrow": 362.57,
+      "tree32_narrow_vs_chain16_pct": -0.5
+    },
+    "gsm8k": {
+      "ar": 84.92,
+      "chain16_abba": 458.74,
+      "chain32": 466.3,
+      "tree16": 457.2,
+      "tree16_vs_chain16_pct": -0.34,
+      "tree16_narrow": 461.07,
+      "tree32_abba": 442.77,
+      "tree32_vs_chain16_pct": -3.48,
+      "tree32_vs_chain32_pct": -5.05,
+      "tree32_narrow": 444.42,
+      "tree32_narrow_vs_chain16_pct": -3.12
+    },
+    "structured": {
+      "ar": 84.91,
+      "chain16_abba": 397.72,
+      "chain32": 394.82,
+      "tree16": 414.44,
+      "tree16_vs_chain16_pct": 4.21,
+      "tree16_narrow": 420.4,
+      "tree32_abba": 403.57,
+      "tree32_vs_chain16_pct": 1.47,
+      "tree32_vs_chain32_pct": 2.22,
+      "tree32_narrow": 414.14,
+      "tree32_narrow_vs_chain16_pct": 4.13
+    }
+  }
+}
+[07:54:07] ROUTE A COMPLETE -> /content/g4_basalt_route_a_results.json

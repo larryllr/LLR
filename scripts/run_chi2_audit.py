@@ -191,6 +191,86 @@ def run_counterexamples(n_trials: int = 10_000, seed: int = 20261129) -> dict[st
             "ins_accepted": ins_salv_tot,
         }
     out["counterexample_3_multiround_end_to_end"] = ce3
+
+    # Counterexample 4: End-to-end best-first beam draft + competing deterministic suffix (chronological overlay)
+    rare, strong, high, low_first, low_second, suffix, p1, p2, root, eos = range(10)
+    prompt4 = [p1, p2]
+
+    def _lp4(masses: dict[int, float]) -> torch.Tensor:
+        probs = torch.zeros(10, dtype=torch.float32)
+        for tid, m in masses.items():
+            probs[tid] = m
+        return probs.log()
+
+    target_table4 = {
+        tuple(prompt4): _lp4({root: 1.0}),
+        (*prompt4, root): _lp4({strong: 1.0}),
+        (*prompt4, root, strong): _lp4({high: 0.5, low_first: 0.25, low_second: 0.25}),
+    }
+    draft_table4 = {
+        (*prompt4, root): _lp4({rare: 0.03, strong: 0.97}),
+        (*prompt4, root, strong): _lp4({high: 0.56, low_first: 0.22, low_second: 0.22}),
+    }
+    default4 = _lp4({eos: 1.0})
+
+    class _RecTarget4(CallableModelBackend):
+        def forward_tree(self, tree, cache, kv_len):  # type: ignore[override]
+            if kv_len == len(prompt4):
+                self.verified_children_s = [
+                    tree.nodes[p.child_idx].token_id
+                    for nd in tree.nodes
+                    if nd.depth == 1 and nd.token_id == strong
+                    for p in nd.proposals
+                ]
+            return super().forward_tree(tree, cache, kv_len)
+
+    class _RecLLR4(LLREngine):
+        def _draft_parallel_beam_tree(self, **kwargs):  # type: ignore[override]
+            tree, hist = super()._draft_parallel_beam_tree(**kwargs)
+            if len(kwargs["committed_prefix"]) == len(prompt4):
+                self.root_order = [tree.nodes[p.child_idx].token_id for p in tree.nodes[0].proposals]
+                self.draft_children_s = [
+                    tree.nodes[p.child_idx].token_id
+                    for nd in tree.nodes
+                    if nd.depth == 1 and nd.token_id == strong
+                    for p in nd.proposals
+                ]
+            return tree, hist
+
+    target4 = _RecTarget4(10, lambda pref: target_table4.get(tuple(pref), default4))
+    draft4 = CallableModelBackend(10, lambda pref: draft_table4.get(tuple(pref), default4))
+    cfg4 = LLRConfig.recommended(
+        temperature=1.0, max_tree_nodes=16, draft_max_nodes=16, draft_beam_width=3
+    )
+    cfg4.draft_max_depth = 3
+    cfg4.enable_adaptive_controller = False
+    cfg4.enable_target_bank = False
+    cfg4.enable_suffix_fast_path = False
+    cfg4.suffix_max_continuation = 12
+    corpus4 = CorpusSuffixIndex()
+    corpus4.add_sequence([*prompt4, root] + [suffix] * 12)
+    eng4 = _RecLLR4(target4, draft4, config=cfg4)
+    c4 = np.zeros(3, dtype=np.int64)
+    rs_events = 0
+    admission_drops = 0
+    for run in range(n_trials):
+        r4 = eng4.generate(prompt4, max_new_tokens=20, eos_token_id=eos, seed=seed + run, corpus_index=corpus4)
+        assert r4.generated_ids[:2] == [root, strong]
+        c4[r4.generated_ids[2] - high] += 1
+        if eng4.root_order == [rare, strong] and len(eng4.draft_children_s) == 2:
+            rs_events += 1
+            if target4.verified_children_s != [eng4.draft_children_s[0]]:
+                admission_drops += 1
+    exp4 = np.array([0.5, 0.25, 0.25], dtype=np.float64) * float(n_trials)
+    stat4, p4 = chisquare(c4, exp4)
+    out["counterexample_4_beam_overlay_chronological"] = {
+        "observed": [int(x) for x in c4.tolist()],
+        "expected": [round(float(x), 1) for x in exp4.tolist()],
+        "chi2": round(float(stat4), 4),
+        "p_value": round(float(p4), 4),
+        "rs_events": rs_events,
+        "admission_drops": admission_drops,
+    }
     return out
 
 

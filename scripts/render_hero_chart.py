@@ -211,7 +211,7 @@ def main() -> None:
     draw_grouped_bar_panel(
         draw,
         (1132, 88, 2216, 656),
-        "B. Roofline Fusion + Zero-Dep Quantization + 32B Scale (0/96 Errors)",
+        "B. Roofline Fusion + Zero-Dep Quantization + 32B Scale (0/96 >0.5 Gap)",
         "L4 8B (5.73 GiB -> 112.3 tok/s, 7.80x)  |  Blackwell G4 Qwen3-32B (BF16 111.0; W4A16 20.1 GiB -> 128.0, 6.34x)",
         "tok/s",
         [
@@ -266,12 +266,12 @@ def main() -> None:
         badges=["1.00x", "2.12x", "2.56x", "+11.1%", "-2.3%", "+19.3%", "+21.5%", "49/57", "+6.5%"],
     )
 
-    # Panel D (Bottom-Right): Blackwell G4 96GB End-to-End SM120 Multi-Branch Tree Verifier inside Basalt
+    # Panel D (Bottom-Right): Blackwell G4 96GB End-to-End SM120 Multi-Branch Tree Verifier inside Basalt (11/11 Bit-Exact!)
     draw_grouped_bar_panel(
         draw,
         (1132, 678, 2216, 1236),
-        "D. Blackwell G4 Hybrid Gated-DeltaNet (Basalt 27B End-to-End SM120 Tree)",
-        "Qwen3.8-27B NVFP4 (AR=84.8 tok/s) | Fused Cluster GDN Tree: 36.9 us/L (2 blk/SM, 1.44x vs 2-slot, 0.00e+00)",
+        "D. Blackwell G4 Hybrid GDN+GQA (Basalt 27B SM120 Tree — 11/11 Bit-Exact!)",
+        "Qwen3.8-27B NVFP4 (AR=84.9) | GDN T16: 37.0 us (2 blk/SM) & GQA Tail MMA: 0.000e+00 -> 11/11 Exact All Modes",
         "tok/s",
         [
             "Code-Edit\nPeak (CE-3)",
@@ -282,12 +282,12 @@ def main() -> None:
             "Overall\nMean (11p)",
         ],
         [
-            ("Basalt 1D Chain (ABBA)", (59, 130, 246), [544.9, 548.8, 463.7, 401.4, 363.4, 436.7]),
-            ("SM120 Tree 1-Slot (ABBA)", (234, 88, 12), [647.8, 584.7, 458.1, 423.1, 368.0, 447.6]),
-            ("SM120 Tree Wide (1-Slot)", (220, 38, 38), [710.3, 607.5, 467.2, 408.6, 374.8, 453.2]),
+            ("Basalt 1D Chain16 (11/11)", (59, 130, 246), [574.8, 564.9, 458.7, 397.7, 364.4, 437.8]),
+            ("SM120 Tree T<=32 (11/11)", (234, 88, 12), [673.9, 573.7, 442.8, 403.6, 369.5, 438.3]),
+            ("SM120 Tree T<=16 (11/11)", (220, 38, 38), [620.2, 580.0, 457.2, 414.4, 374.8, 447.6]),
         ],
-        ymax=800,
-        badges=["+30.4%", "+10.7%", "+0.8%", "+5.4%/+1.8%", "+3.2%", "5.34x (+3.8%)"],
+        ymax=780,
+        badges=["+17.2% (T32)", "+2.7%", "-0.3%", "+4.2%", "+2.9%", "5.27x (+2.2%)"],
         badge_color=(15, 118, 110),
     )
 

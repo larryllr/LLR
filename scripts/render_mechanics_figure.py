@@ -58,10 +58,10 @@ def draw_panel_a_smem(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int])
 
     bars = [
         ("Basalt\nLinear", 19.625, 20.0, 0.0, (100, 116, 139), "39.6 KiB\n(ref)"),
-        ("LLR Star\n4-Br (D=1)", 19.75, 20.0, 0.0, (16, 185, 129), "39.8 KiB\n(+128 B)"),
-        ("Fused Clust.\n1-Sl (D=1)", 22.0, 20.0, 0.0, (37, 99, 235), "42.0 KiB\n(2 blk/SM)"),
-        ("Worst 16N\nFused (D=3)", 22.0, 0.0, 48.0, (220, 38, 38), "70.0 KiB\n(ALL 16N!)"),
-        ("Naive\n16-Node", 22.0, 0.0, 90.0, (148, 163, 184), "278 KiB\nSPILLS HBM!"),
+        ("Fused T=16\n1-Sl (D=1)", 22.125, 20.0, 0.0, (16, 185, 129), "42.1 KiB\n(2 blk/SM)"),
+        ("Worst 16N\nFused (D=3)", 22.125, 0.0, 48.0, (37, 99, 235), "70.1 KiB\n(ALL 16N!)"),
+        ("Fused T=32\n2-Sl (D=2)", 43.0, 0.0, 32.0, (220, 38, 38), "75.0 KiB\n(<99 KiB!)"),
+        ("Naive\n16-Node", 22.125, 0.0, 90.0, (148, 163, 184), "278 KiB\nSPILLS HBM!"),
     ]
     gw = (px1 - px0) / len(bars)
     bw = gw * 0.54
@@ -93,7 +93,7 @@ def draw_panel_a_smem(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int])
             draw.text((int(cx - (lb[2] - lb[0]) / 2), py1 + 8 + li * 15), line, fill=(40, 50, 68), font=f_l)
 
     # Bottom legend
-    leg = [("Core Header (19.8-22.0 KiB)", (71, 85, 105)), ("Union(wab, LIFO Ckpt)", (16, 185, 129)), ("Prop. 1 Bound (<=70.0 KiB)", (220, 38, 38))]
+    leg = [("Core Header (19.6-43.0 KiB)", (71, 85, 105)), ("Union(wab, LIFO Ckpt)", (16, 185, 129)), ("T=32 2-Sl (75.0 KiB)", (220, 38, 38))]
     lx = x0 + 26
     ly = y1 - 28
     for txt, col in leg:

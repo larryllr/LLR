@@ -7,9 +7,9 @@
 // Key SM120 Co-Design:
 //   - Zero global HBM checkpoint writes & zero extra VRAM state buffers.
 //   - LIFO Fork-Stack Slot Reuse: on-chip checkpoint slots scale with max fork nesting depth D_fork.
-//     For D_fork <= 1 (all practical Heavy-Child-Last 16-node trees), the 16 KB checkpoint unions inside the dead
-//     20.5 KB alpha/beta weight buffer -> 0 extra SMEM (32.3 KB for T<=8, 43.0 KB for T<=16 -> 2 blocks/SM on SM120,
-//     matching linear dec_gdn_rec occupancy!). For D_fork == 2, SMEM is 55.3 KB (1 block/SM fallback tier).
+//     For D_fork <= 1, the 16 KB checkpoint unions inside the dead 20.5 KB alpha/beta weight buffer -> 0 extra SMEM:
+//     32.3 KB (T<=8) / 43.0 KB (T<=16) -> 2 blocks/SM on SM120, and 63.0 KB (T<=32, D_fork<=1) / 75.0 KB (T<=32, D_fork=2)
+//     -> 1 block/SM (< 99 KB SM120 limit) with zero extra occupancy penalty for nested T<=32 trees.
 //   - Bank-conflict-free [slot][row][lane] layout + thread-local slice ownership -> zero extra barriers.
 //   - Exact tree-ancestor 4-tap conv1d over (parent[t], parent^2[t], parent^3[t]).
 //   - Bit-exact parity (0.00e+00) with linear GDN rolled out along every branch.
@@ -22,9 +22,9 @@
 
 namespace basalt::kernels {
 
-constexpr int kTreeMaxT = kDecMaxT;       // 16 tree nodes
-constexpr int kTreeMaxSlots = 4;          // up to 4 nested LIFO fork stack slots
-constexpr int kTreeGraphSlots = 2;        // fixed slot budget for CUDA-Graph-captured dense tree windows (51.5 KB SMEM)
+constexpr int kTreeMaxT = 32;               // up to 32 tree nodes (1D linear chain stays kDecMaxT = 16)
+constexpr int kTreeMaxSlots = 4;          // up to 4 nested LIFO fork stack slots (<=3 at T>16 to fit 99 KB SM120 SMEM)
+constexpr int kTreeGraphSlots = 2;        // fixed slot budget for tier-1 CUDA-Graph-captured dense tree windows
 
 struct TreeTopology {
     int32_t parent[kTreeMaxT] = {};       // parent[0] = -1; topological DFS pre-order with 0 <= parent[t] < t
