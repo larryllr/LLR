@@ -614,6 +614,7 @@ def main() -> int:
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--methods", default="ar,ngram,suffix,llr")
     parser.add_argument("--eagle3-model", default="", help="Optional EAGLE-3 draft model for eagle3 vs llr_eagle3")
+    parser.add_argument("--eagle-steps", type=int, default=4, help="Decoupled EAGLE-3 steps inside llr_eagle3 v2")
     parser.add_argument("--no-chat-template", action="store_true")
     parser.add_argument("--out", default="results/vllm_concurrent_bench.json")
     args = parser.parse_args()
@@ -649,11 +650,41 @@ def main() -> int:
             "model": args.eagle3_model,
             "num_speculative_tokens": args.k,
         }
+        spec_map["eagle3_k5"] = {
+            "method": "eagle3",
+            "model": args.eagle3_model,
+            "num_speculative_tokens": 5,
+        }
+        spec_map["eagle3_k8"] = {
+            "method": "eagle3",
+            "model": args.eagle3_model,
+            "num_speculative_tokens": 8,
+        }
+        spec_map["eagle3_k16"] = {
+            "method": "eagle3",
+            "model": args.eagle3_model,
+            "num_speculative_tokens": 16,
+        }
         spec_map["llr_eagle3"] = {
             "method": "llr_eagle3",
             "model": args.eagle3_model,
             "num_speculative_tokens": args.k,
+            "speculator_options": {"eagle_steps": args.eagle_steps},
         }
+        spec_map["llr_eagle3_k8"] = {
+            "method": "llr_eagle3",
+            "model": args.eagle3_model,
+            "num_speculative_tokens": 8,
+            "speculator_options": {"eagle_steps": args.eagle_steps},
+        }
+        spec_map["llr_eagle3_k16"] = {
+            "method": "llr_eagle3",
+            "model": args.eagle3_model,
+            "num_speculative_tokens": 16,
+            "speculator_options": {"eagle_steps": args.eagle_steps},
+        }
+        spec_map["llr_k16"] = {"method": "llr", "num_speculative_tokens": 16}
+        spec_map["suffix_k16"] = {"method": "suffix", "num_speculative_tokens": 16}
 
     results: dict[str, Any] = {}
     tokens_b1: dict[str, list[list[int]]] = {}
@@ -679,13 +710,15 @@ def main() -> int:
         tokens_b4[m] = res.pop("_tokens_b4")
         results[m] = res
 
-    # Compute paired speedups + 95% bootstrap CIs vs AR and vs suffix
+    # Compute paired speedups + 95% bootstrap CIs vs AR, vs suffix, and vs eagle3
     comparisons: dict[str, Any] = {}
+    e3_ref_key = "eagle3" if "eagle3" in results else ("eagle3_k8" if "eagle3_k8" in results else "")
     for B in batch_sizes:
         bkey = str(B)
         comp_b: dict[str, Any] = {}
         ar_waves = [w["wall_s"] for w in results["ar"]["by_batch"][bkey]["waves"]] if "ar" in results else []
         suf_waves = [w["wall_s"] for w in results["suffix"]["by_batch"][bkey]["waves"]] if "suffix" in results else []
+        e3_waves = [w["wall_s"] for w in results[e3_ref_key]["by_batch"][bkey]["waves"]] if e3_ref_key else []
         for m in methods:
             m_waves = [w["wall_s"] for w in results[m]["by_batch"][bkey]["waves"]]
             entry: dict[str, Any] = {
@@ -698,6 +731,8 @@ def main() -> int:
                 entry["speedup_vs_ar"] = _paired_bootstrap_ratio_ci(ar_waves, m_waves)
             if suf_waves and m not in ("ar", "suffix"):
                 entry["speedup_vs_suffix"] = _paired_bootstrap_ratio_ci(suf_waves, m_waves)
+            if e3_waves and m != e3_ref_key:
+                entry[f"speedup_vs_{e3_ref_key}"] = _paired_bootstrap_ratio_ci(e3_waves, m_waves)
             comp_b[m] = entry
         comparisons[bkey] = comp_b
 
@@ -713,8 +748,10 @@ def main() -> int:
                     p_grp[f"{m}_vs_ar"] = _compute_parity(tok_dict["ar"], tok_dict[m])
         if "suffix" in tok_dict and tok_dict["suffix"] and "llr" in tok_dict and tok_dict["llr"]:
             p_grp["llr_vs_suffix"] = _compute_parity(tok_dict["suffix"], tok_dict["llr"])
-        if "eagle3" in tok_dict and tok_dict["eagle3"] and "llr_eagle3" in tok_dict and tok_dict["llr_eagle3"]:
-            p_grp["llr_eagle3_vs_eagle3"] = _compute_parity(tok_dict["eagle3"], tok_dict["llr_eagle3"])
+        if e3_ref_key and tok_dict.get(e3_ref_key):
+            for m in methods:
+                if m != e3_ref_key and tok_dict.get(m):
+                    p_grp[f"{m}_vs_{e3_ref_key}"] = _compute_parity(tok_dict[e3_ref_key], tok_dict[m])
         parity[label] = p_grp
 
     payload = {

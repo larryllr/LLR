@@ -56,6 +56,8 @@ from vllm.v1.worker.gpu.spec_decode.suffix.speculator import (
     _BUCKET_SLOTS,
     _HASH_MUL,
     _INGEST_BLOCK,
+    _PROMPT_CONTEXT,
+    _corpus_draft,
     _suffix_ingest_kernel,
     _suffix_local_scan_kernel,
 )
@@ -622,12 +624,12 @@ if HAS_TRITON:
 
         # ------------------------------------------------------------------
         # Decision Hierarchy:
-        #   1. Strong Suffix (match_len >= 2)
+        #   1. Strong Suffix (match_len >= 2 or corpus win)
         #   2. Exact Del Spine (kind == 1)
-        #   3. Rolling Rejected-Tail Re-Anchor (multi-token edit boundary recovery)
-        #   4. Coherent Sub-LLR Spine (kind == 2, target's own rejected logits)
-        #   5. Online GPU 3-Gram Bank (2-token match beats 1-token suffix)
-        #   6. Weak 1-token Suffix
+        #   3. Rolling Rejected-Tail 2-Token Re-Anchor (multi-token edit recovery)
+        #   4. Online GPU 3-Gram Bank (2-token match beats 1-token suffix)
+        #   5. Weak 1-token Suffix (never let 1-tok-anchored Sub clobber valid prompt copy!)
+        #   6. Coherent Sub-LLR Spine (kind == 2, when suffix missed completely)
         #   7. Raw Sub-LLR Spine (kind == 3)
         #   + Tail Completion via GPU 3-Gram -> 2-Gram Bank for ALL slots [filled..K-1]
         # ------------------------------------------------------------------
@@ -661,6 +663,13 @@ if HAS_TRITON:
                         filled = tl.full((), k + 1, tl.int64)
             used_llr = tl.full((), 1, tl.int32)
             tl.atomic_add(stats_ptr + 4, 1)
+        elif bank3_hit >= 0:
+            filled = tl.zeros((), tl.int64)
+            used_llr = tl.full((), 1, tl.int32)
+            tl.atomic_add(stats_ptr + 6, 1)
+        elif s_valid > 0:
+            filled = s_valid
+            tl.atomic_add(stats_ptr + 3, 1)
         elif spine_ok & (s_kind == 2):
             for k in tl.static_range(K):
                 if k < s_len:
@@ -672,13 +681,6 @@ if HAS_TRITON:
                         filled = tl.full((), k + 1, tl.int64)
             used_llr = tl.full((), 1, tl.int32)
             tl.atomic_add(stats_ptr + 5, 1)
-        elif bank3_hit >= 0:
-            filled = tl.zeros((), tl.int64)
-            used_llr = tl.full((), 1, tl.int32)
-            tl.atomic_add(stats_ptr + 6, 1)
-        elif s_valid > 0:
-            filled = s_valid
-            tl.atomic_add(stats_ptr + 3, 1)
         elif spine_ok & (s_kind == 3):
             for k in tl.static_range(K):
                 if k < s_len:
@@ -734,37 +736,88 @@ if HAS_TRITON:
             tl.store(num_valid_ptr + b, filled.to(tl.int32))
 
     @triton.jit
-    def _llr_eagle_overlay_kernel(
+    def _llr_eagle_v2_precheck_kernel(
         token_ids_ptr,
         token_ids_stride,
         idx_mapping_ptr,
         total_len_ptr,
+        req_gen_ptr,
         num_sampled_ptr,
         last_sampled_ptr,
+        temperature_ptr,
+        eagle_d0_ptr,
+        eagle_d0_stride,
         scratch_ptr,
         scratch_stride,
         num_blocks,
         Lp1,
-        drafts_ptr,
+        corpus_ptr,
+        corpus_len,
+        table_ptr,
         spine_toks_ptr,
         spine_len_ptr,
         spine_kind_ptr,
         spine_anchor_ptr,
+        rtail_toks_ptr,
+        rtail_len_ptr,
+        rtail_age_ptr,
+        bank3_key_ptr,
+        bank3_val_ptr,
+        bank2_key_ptr,
+        bank2_val_ptr,
+        fp_drafts_ptr,
+        fp_mask_ptr,
+        fp_count_ptr,
         stats_ptr,
+        HAS_CORPUS: tl.constexpr,
+        ENABLE_REGRAFT: tl.constexpr,
+        ENABLE_BANK: tl.constexpr,
+        TENANT_ISOLATION: tl.constexpr,
         MIN_SUFFIX_LEN: tl.constexpr,
         VOCAB_SIZE: tl.constexpr,
         K: tl.constexpr,
+        K_PO2: tl.constexpr,
         NB_PO2: tl.constexpr,
+        NUM_BUCKETS: tl.constexpr,
+        SLOTS: tl.constexpr,
+        MAX_DEPTH: tl.constexpr,
+        DEPTH_PO2: tl.constexpr,
+        MAX_RTAIL_AGE: tl.constexpr,
+        HASH_MUL: tl.constexpr,
+        BANK_MASK: tl.constexpr,
+        TOK_BITS: tl.constexpr,
+        TOK_MASK: tl.constexpr,
+        TOK_LIMIT: tl.constexpr,
     ):
-        """High-precision Suffix (>=4) & Exact-Del overlay on top of EAGLE-3 drafts."""
+        """Pre-decode Fast-Path check (runs right after EAGLE-3 1-pass prefill).
+
+        Uses EAGLE-3's own 1-pass prefill token `eagle_d0` to dual-confirm
+        2-token suffixes/corpus/Del/Rolling-Tail matches, writing full K-token
+        drafts into `fp_drafts` so EAGLE-3's multi-step decode loop can be
+        skipped completely when all active requests hit Fast-Path.
+        """
         b = tl.program_id(0).to(tl.int64)
-        if tl.load(num_sampled_ptr + b) <= 0:
+        tl.store(fp_mask_ptr + b, tl.zeros((), tl.int8))
+        num_sampled = tl.load(num_sampled_ptr + b)
+        if num_sampled <= 0:
             return
         req = tl.load(idx_mapping_ptr + b).to(tl.int64)
+        temp = tl.load(temperature_ptr + req)
+        if temp > 0.0:
+            return
+
         seq_len = tl.load(total_len_ptr + req).to(tl.int64)
         last_tok = tl.load(last_sampled_ptr + req).to(tl.int64)
+        eagle_d0 = tl.load(eagle_d0_ptr + b * eagle_d0_stride).to(tl.int64)
         row = token_ids_ptr + req * token_ids_stride
+        prev_tok = tl.load(row + seq_len - 2, mask=seq_len >= 2, other=-1).to(tl.int64)
 
+        scope = tl.zeros((), tl.int64)
+        if TENANT_ISOLATION:
+            gen = tl.load(req_gen_ptr + req).to(tl.int64)
+            scope = ((gen & 0x3FF) << 9) | ((req + 1) & 0x1FF)
+
+        # 1. Local suffix scan best (l_len, l_pos).
         nb = tl.arange(0, NB_PO2).to(tl.int64)
         l_score = tl.max(
             tl.load(scratch_ptr + b * scratch_stride + nb, mask=nb < num_blocks, other=0),
@@ -773,26 +826,323 @@ if HAS_TRITON:
         l_len = l_score // Lp1
         l_pos = l_score - l_len * Lp1
 
-        if (l_len >= MIN_SUFFIX_LEN) & (l_pos + 2 <= seq_len):
-            for k in tl.static_range(K):
-                idx = l_pos + k
-                if idx < seq_len:
-                    tok = tl.load(row + idx).to(tl.int64)
-                    if (tok >= 0) & (tok < VOCAB_SIZE):
-                        tl.store(drafts_ptr + b * K + k, tok)
-            tl.atomic_add(stats_ptr + 3, 1)
-            return
+        k_iota = tl.arange(0, K_PO2).to(tl.int64)
+        k_mask = k_iota < K
+        idx = l_pos + k_iota
+        l_avail = tl.maximum(tl.minimum(seq_len - l_pos, K), 0)
+        draft_ok = k_mask & (idx < seq_len) & (l_len > 0)
+        sfx_draft = tl.load(row + idx, mask=draft_ok, other=-1).to(tl.int64)
+        best_len = l_len
+        best_n = tl.where(l_len > 0, l_avail, 0)
 
+        # 2. Cross-request GPU Corpus suffix lookup.
+        if HAS_CORPUS:
+            g_len, g_draft, g_n = _corpus_draft(
+                row,
+                seq_len,
+                table_ptr,
+                corpus_ptr,
+                corpus_len,
+                HASH_MUL,
+                NUM_BUCKETS,
+                SLOTS,
+                MAX_DEPTH,
+                DEPTH_PO2,
+                K,
+                K_PO2,
+            )
+            use_corpus = (g_len > l_len) & (g_n > 0)
+            sfx_draft = tl.where(use_corpus, g_draft, sfx_draft)
+            best_len = tl.where(use_corpus, g_len, best_len)
+            best_n = tl.where(use_corpus, g_n, best_n)
+
+        sfx_t0 = tl.sum(tl.where(k_iota == 0, sfx_draft, 0), axis=0)
+        sfx_hit = (
+            (best_n >= 2)
+            & (sfx_t0 >= 0)
+            & (sfx_t0 < VOCAB_SIZE)
+            & (
+                (best_len >= MIN_SUFFIX_LEN)
+                | ((best_len >= 2) & (sfx_t0 == eagle_d0))
+            )
+        )
+
+        # 3. Exact Del Spine (s_kind == 1) & Rolling Rejected-Tail 2-token Re-Anchor.
         s_kind = tl.load(spine_kind_ptr + req)
         s_len = tl.load(spine_len_ptr + req).to(tl.int64)
         s_anchor = tl.load(spine_anchor_ptr + req).to(tl.int64)
-        if (s_kind == 1) & (s_len >= 2) & (s_anchor == last_tok):
+        del_t0 = tl.load(spine_toks_ptr + req * K)
+        del_hit = (
+            ENABLE_REGRAFT
+            & (s_kind == 1)
+            & (s_anchor == last_tok)
+            & (del_t0 >= 0)
+            & (del_t0 < VOCAB_SIZE)
+            & ((s_len >= 3) | ((s_len >= 2) & (del_t0 == eagle_d0)))
+        )
+
+        rt_hit_pos = tl.zeros((), tl.int64) - 1
+        rt_len = tl.load(rtail_len_ptr + req).to(tl.int64)
+        rt_age = tl.load(rtail_age_ptr + req)
+        rt_stride = K + 1
+        if ENABLE_REGRAFT & (not sfx_hit) & (not del_hit) & (rt_age <= MAX_RTAIL_AGE) & (rt_len >= 4) & (prev_tok >= 0):
+            for m in tl.static_range(K - 1):
+                if (m + 2 < rt_len) & (rt_hit_pos < 0):
+                    r0 = tl.load(rtail_toks_ptr + req * rt_stride + m)
+                    r1 = tl.load(rtail_toks_ptr + req * rt_stride + m + 1)
+                    if (r0 == prev_tok) & (r1 == last_tok):
+                        rt_hit_pos = tl.full((), m + 1, tl.int64)
+        rt_rem = tl.where(rt_hit_pos >= 0, rt_len - (rt_hit_pos + 1), 0)
+        rt_t0 = tl.load(
+            rtail_toks_ptr + req * rt_stride + tl.maximum(rt_hit_pos + 1, 0),
+            mask=rt_hit_pos >= 0,
+            other=-1,
+        )
+        rt_hit = (
+            (rt_hit_pos >= 0)
+            & (rt_t0 >= 0)
+            & (rt_t0 < VOCAB_SIZE)
+            & ((rt_rem >= 3) | ((rt_rem >= 2) & (rt_t0 == eagle_d0)))
+        )
+
+        filled = tl.zeros((), tl.int64)
+        hit_any = tl.zeros((), tl.int32)
+
+        if sfx_hit:
+            out_valid = k_mask & (k_iota < best_n) & (sfx_draft >= 0) & (sfx_draft < VOCAB_SIZE)
+            safe_out = tl.where(out_valid, sfx_draft, last_tok)
+            tl.store(fp_drafts_ptr + b * K + k_iota, safe_out, mask=k_mask)
+            filled = tl.minimum(best_n, K)
+            hit_any = tl.full((), 1, tl.int32)
+            tl.atomic_add(stats_ptr + 3, 1)
+        elif del_hit:
             for k in tl.static_range(K):
                 if k < s_len:
                     tok = tl.load(spine_toks_ptr + req * K + k)
                     if (tok >= 0) & (tok < VOCAB_SIZE):
-                        tl.store(drafts_ptr + b * K + k, tok)
+                        tl.store(fp_drafts_ptr + b * K + k, tok)
+                        filled = tl.full((), k + 1, tl.int64)
+            hit_any = tl.full((), 1, tl.int32)
             tl.atomic_add(stats_ptr + 4, 1)
+        elif rt_hit:
+            for k in tl.static_range(K):
+                if k < rt_rem:
+                    tok = tl.load(rtail_toks_ptr + req * rt_stride + rt_hit_pos + 1 + k)
+                    if (tok >= 0) & (tok < VOCAB_SIZE):
+                        tl.store(fp_drafts_ptr + b * K + k, tok)
+                        filled = tl.full((), k + 1, tl.int64)
+            hit_any = tl.full((), 1, tl.int32)
+            tl.atomic_add(stats_ptr + 4, 1)
+
+        if hit_any == 0:
+            return
+
+        # Complete any remaining Fast-Path slots [filled .. K-1] via GPU 3-Gram -> 2-Gram Bank.
+        if ENABLE_BANK & (filled < K):
+            c_prev = prev_tok
+            c_curr = last_tok
+            if filled == 1:
+                c_prev = last_tok
+                c_curr = tl.load(fp_drafts_ptr + b * K)
+            elif filled >= 2:
+                c_prev = tl.load(fp_drafts_ptr + b * K + filled - 2)
+                c_curr = tl.load(fp_drafts_ptr + b * K + filled - 1)
+            bank_added = tl.zeros((), tl.int64)
+            alive = tl.full((), 1, tl.int32)
+            for k in tl.static_range(K):
+                if (k >= filled) & (alive != 0):
+                    nxt = tl.zeros((), tl.int64) - 1
+                    if (c_prev >= 0) & (c_prev < TOK_LIMIT) & (c_curr >= 0) & (c_curr < TOK_LIMIT):
+                        k3 = _pack_key3(scope, c_prev, c_curr, TOK_BITS, TOK_MASK)
+                        nxt = _bank_lookup(
+                            bank3_key_ptr, bank3_val_ptr, k3, VOCAB_SIZE, HASH_MUL, BANK_MASK
+                        )
+                    if (nxt < 0) & (c_curr >= 0) & (c_curr < TOK_LIMIT):
+                        k2 = _pack_key2(scope, c_curr, TOK_BITS, TOK_MASK)
+                        nxt = _bank_lookup(
+                            bank2_key_ptr, bank2_val_ptr, k2, VOCAB_SIZE, HASH_MUL, BANK_MASK
+                        )
+                    if nxt >= 0:
+                        tl.store(fp_drafts_ptr + b * K + k, nxt)
+                        c_prev = c_curr
+                        c_curr = nxt
+                        filled = tl.full((), k + 1, tl.int64)
+                        bank_added += 1
+                    else:
+                        alive = tl.zeros((), tl.int32)
+            if bank_added > 0:
+                tl.atomic_add(stats_ptr + 7, bank_added)
+
+        # Fill any trailing unfilled slots safely with the last valid token.
+        fallback_tok = tl.load(fp_drafts_ptr + b * K + tl.maximum(filled - 1, 0))
+        for k in tl.static_range(K):
+            if k >= filled:
+                tl.store(fp_drafts_ptr + b * K + k, fallback_tok)
+
+        tl.store(fp_mask_ptr + b, tl.full((), 1, tl.int8))
+        tl.atomic_add(fp_count_ptr, 1)
+
+    @triton.jit
+    def _llr_eagle_v2_postmerge_kernel(
+        token_ids_ptr,
+        token_ids_stride,
+        idx_mapping_ptr,
+        total_len_ptr,
+        req_gen_ptr,
+        num_sampled_ptr,
+        last_sampled_ptr,
+        temperature_ptr,
+        drafts_ptr,
+        drafts_stride,
+        fp_drafts_ptr,
+        fp_mask_ptr,
+        rtail_toks_ptr,
+        rtail_len_ptr,
+        rtail_age_ptr,
+        bank3_key_ptr,
+        bank3_val_ptr,
+        bank2_key_ptr,
+        bank2_val_ptr,
+        stats_ptr,
+        ENABLE_REGRAFT: tl.constexpr,
+        ENABLE_BANK: tl.constexpr,
+        TENANT_ISOLATION: tl.constexpr,
+        VOCAB_SIZE: tl.constexpr,
+        K: tl.constexpr,
+        EAGLE_STEPS: tl.constexpr,
+        MAX_RTAIL_AGE: tl.constexpr,
+        HASH_MUL: tl.constexpr,
+        BANK_MASK: tl.constexpr,
+        TOK_BITS: tl.constexpr,
+        TOK_MASK: tl.constexpr,
+        TOK_LIMIT: tl.constexpr,
+        SCAN_BLOCK: tl.constexpr,
+    ):
+        """Post-decode merge & Mid-Chain Suffix/Rolling/Bank extension for [EAGLE_STEPS .. K-1]."""
+        b = tl.program_id(0).to(tl.int64)
+        if tl.load(num_sampled_ptr + b) <= 0:
+            return
+        req = tl.load(idx_mapping_ptr + b).to(tl.int64)
+        if tl.load(temperature_ptr + req) > 0.0:
+            return
+
+        # 1. If this request hit Fast-Path in precheck (mixed batch), copy its full K-token draft.
+        if tl.load(fp_mask_ptr + b) != 0:
+            for k in tl.static_range(K):
+                tok = tl.load(fp_drafts_ptr + b * K + k)
+                tl.store(drafts_ptr + b * drafts_stride + k, tok)
+            return
+
+        if EAGLE_STEPS >= K:
+            return
+
+        seq_len = tl.load(total_len_ptr + req).to(tl.int64)
+        row = token_ids_ptr + req * token_ids_stride
+        scope = tl.zeros((), tl.int64)
+        if TENANT_ISOLATION:
+            gen = tl.load(req_gen_ptr + req).to(tl.int64)
+            scope = ((gen & 0x3FF) << 9) | ((req + 1) & 0x1FF)
+
+        # Grab EAGLE-3's last 3 drafted tokens for Mid-Chain Suffix Re-Anchor!
+        e_m1 = tl.load(drafts_ptr + b * drafts_stride + EAGLE_STEPS - 1).to(tl.int64)
+        e_m2 = tl.load(drafts_ptr + b * drafts_stride + EAGLE_STEPS - 2).to(tl.int64) if EAGLE_STEPS >= 2 else tl.load(last_sampled_ptr + req).to(tl.int64)
+        e_m3 = tl.load(drafts_ptr + b * drafts_stride + EAGLE_STEPS - 3).to(tl.int64) if EAGLE_STEPS >= 3 else -1
+
+        filled = tl.full((), EAGLE_STEPS, tl.int64)
+        ext_added = tl.zeros((), tl.int64)
+
+        # 2. Mid-Chain Local Suffix Re-Anchor: find the latest 3-tok (preferred) or 2-tok match
+        #    of EAGLE-3's tail inside the request's token history (up to last 2048 tokens).
+        best_score = tl.zeros((), tl.int64)  # score = (match_len << 24) | next_pos
+        scan_start = tl.maximum(seq_len - 2048, 2)
+        offsets = tl.arange(0, SCAN_BLOCK).to(tl.int64)
+        for base in range(scan_start, seq_len, SCAN_BLOCK):
+            pos = base + offsets
+            valid = (pos >= 2) & (pos < seq_len)
+            t_m1 = tl.load(row + pos - 1, mask=valid, other=-2).to(tl.int64)
+            t_m2 = tl.load(row + pos - 2, mask=valid, other=-2).to(tl.int64)
+            m2 = valid & (t_m1 == e_m1) & (t_m2 == e_m2)
+            t_m3 = tl.load(row + pos - 3, mask=m2 & (pos >= 3), other=-2).to(tl.int64)
+            m3 = m2 & (pos >= 3) & (e_m3 >= 0) & (t_m3 == e_m3)
+            mlen = tl.where(m3, 3, tl.where(m2, 2, 0)).to(tl.int64)
+            sc = tl.where(mlen > 0, (mlen << 24) | pos, 0)
+            blk_best = tl.max(sc, axis=0)
+            best_score = tl.maximum(best_score, blk_best)
+
+        mc_len = best_score >> 24
+        mc_pos = best_score & 0xFFFFFF
+        if mc_len >= 2:
+            for k in tl.static_range(K):
+                if k >= EAGLE_STEPS:
+                    idx = mc_pos + (k - EAGLE_STEPS)
+                    if idx < seq_len:
+                        tok = tl.load(row + idx).to(tl.int64)
+                        if (tok >= 0) & (tok < VOCAB_SIZE):
+                            tl.store(drafts_ptr + b * drafts_stride + k, tok)
+                            filled = tl.full((), k + 1, tl.int64)
+                            ext_added += 1
+
+        # 3. Mid-Chain Rolling Rejected-Tail Re-Anchor if local suffix didn't fill.
+        if ENABLE_REGRAFT & (filled == EAGLE_STEPS):
+            rt_len = tl.load(rtail_len_ptr + req).to(tl.int64)
+            rt_age = tl.load(rtail_age_ptr + req)
+            rt_stride = K + 1
+            rt_hit = tl.zeros((), tl.int64) - 1
+            if (rt_age <= MAX_RTAIL_AGE) & (rt_len >= 3):
+                for m in tl.static_range(K - 1):
+                    if (m + 2 < rt_len) & (rt_hit < 0):
+                        r0 = tl.load(rtail_toks_ptr + req * rt_stride + m)
+                        r1 = tl.load(rtail_toks_ptr + req * rt_stride + m + 1)
+                        if (r0 == e_m2) & (r1 == e_m1):
+                            rt_hit = tl.full((), m + 1, tl.int64)
+            if rt_hit >= 0:
+                rem = rt_len - (rt_hit + 1)
+                for k in tl.static_range(K):
+                    if (k >= EAGLE_STEPS) & (k - EAGLE_STEPS < rem):
+                        tok = tl.load(rtail_toks_ptr + req * rt_stride + rt_hit + 1 + (k - EAGLE_STEPS))
+                        if (tok >= 0) & (tok < VOCAB_SIZE):
+                            tl.store(drafts_ptr + b * drafts_stride + k, tok)
+                            filled = tl.full((), k + 1, tl.int64)
+                            ext_added += 1
+
+        # 4. Online GPU 3-Gram -> 2-Gram Target Bank Tail Extension for [filled .. K-1].
+        if ENABLE_BANK & (filled < K):
+            c_prev = tl.load(drafts_ptr + b * drafts_stride + filled - 2).to(tl.int64) if EAGLE_STEPS >= 2 else e_m2
+            c_curr = tl.load(drafts_ptr + b * drafts_stride + filled - 1).to(tl.int64)
+            bank_added = tl.zeros((), tl.int64)
+            alive = tl.full((), 1, tl.int32)
+            for k in tl.static_range(K):
+                if (k >= filled) & (alive != 0):
+                    nxt = tl.zeros((), tl.int64) - 1
+                    if (c_prev >= 0) & (c_prev < TOK_LIMIT) & (c_curr >= 0) & (c_curr < TOK_LIMIT):
+                        k3 = _pack_key3(scope, c_prev, c_curr, TOK_BITS, TOK_MASK)
+                        nxt = _bank_lookup(
+                            bank3_key_ptr, bank3_val_ptr, k3, VOCAB_SIZE, HASH_MUL, BANK_MASK
+                        )
+                    if (nxt < 0) & (c_curr >= 0) & (c_curr < TOK_LIMIT):
+                        k2 = _pack_key2(scope, c_curr, TOK_BITS, TOK_MASK)
+                        nxt = _bank_lookup(
+                            bank2_key_ptr, bank2_val_ptr, k2, VOCAB_SIZE, HASH_MUL, BANK_MASK
+                        )
+                    if nxt >= 0:
+                        tl.store(drafts_ptr + b * drafts_stride + k, nxt)
+                        c_prev = c_curr
+                        c_curr = nxt
+                        filled = tl.full((), k + 1, tl.int64)
+                        bank_added += 1
+                    else:
+                        alive = tl.zeros((), tl.int32)
+            if bank_added > 0:
+                tl.atomic_add(stats_ptr + 7, bank_added)
+
+        if ext_added > 0:
+            tl.atomic_add(stats_ptr + 9, ext_added)
+
+        # 5. Safe fallback for any trailing slots (never leave stale previous-round tokens!).
+        fallback_tok = tl.load(drafts_ptr + b * drafts_stride + tl.maximum(filled - 1, 0))
+        for k in tl.static_range(K):
+            if k >= filled:
+                tl.store(drafts_ptr + b * drafts_stride + k, fallback_tok)
 
 
 # ==============================================================================
@@ -869,8 +1219,9 @@ class _LLRGPUState:
         self.bank2_prio = torch.zeros((n_entries,), dtype=torch.int8, device=device)
 
         # [0]=rej_rows_harvested, [1]=del_spines_built, [2]=coh_sub_spines_built,
-        # [3]=suffix_kept, [4]=del_or_rtail_used, [5]=sub_used, [6]=bank3_override, [7]=bank_tail_toks
-        self.stats = torch.zeros(8, dtype=torch.int64, device=device)
+        # [3]=suffix_kept, [4]=del_or_rtail_used, [5]=sub_used, [6]=bank3_override,
+        # [7]=bank_tail_toks, [8]=eagle_decode_skipped, [9]=midchain_ext_toks
+        self.stats = torch.zeros(10, dtype=torch.int64, device=device)
 
     def reset(self) -> None:
         self.spine_toks.fill_(-1)
@@ -1048,6 +1399,8 @@ class _LLRGPUState:
             "sub_used": int(vals[5]),
             "bank3_override": int(vals[6]),
             "bank_tail_toks": int(vals[7]),
+            "eagle_decode_skipped": int(vals[8]),
+            "midchain_ext_toks": int(vals[9]),
         }
 
 
@@ -1279,10 +1632,33 @@ class LLREagle3Speculator:
 
 
 try:
+    from vllm.utils.torch_utils import async_tensor_h2d as _async_tensor_h2d
     from vllm.v1.worker.gpu.spec_decode.eagle.speculator import EagleSpeculator as _BaseEagleSpeculator
 
     class LLREagle3Speculator(_BaseEagleSpeculator):  # type: ignore[no-redef]
-        """Production vLLM V1 Neural EAGLE-3 + Zero-Sync GPU Suffix/Del-Regraft Hybrid."""
+        """Production vLLM V1 Neural EAGLE-3 + LLR v2 Speculator (Zero-Patch).
+
+        Combines five zero-patch GPU accelerations on top of vLLM's native
+        ``EagleSpeculator``:
+        1. Zero-Decode Suffix/Corpus/Del Fast-Path Bypass: right after EAGLE-3's
+           1-pass KV-sync prefill (which also gives ``eagle_d0``), checks local
+           suffix, cross-request GPU corpus, dual-confirmed 2-token suffix
+           (``sfx_t0 == eagle_d0``), exact Del spines, and rolling rejected-tail
+           re-anchoring. When all active requests hit Fast-Path, skips
+           ``_run_multi_step_decode`` completely (0 EAGLE-3 decode steps!).
+        2. Decoupled ``eagle_steps`` CUDA Graph: caps EAGLE-3 multi-step decode
+           to ``eagle_steps`` (default ``min(K, 4)`` when ``K >= 6``) inside
+           vLLM's native full CUDA graph so ``K=16`` Suffix Fast-Paths never pay
+           15 sequential EAGLE-3 decode steps on non-suffix prompts.
+        3. Mid-Chain Suffix & Rolling Rejected-Tail Re-Anchor: extends slots
+           ``[eagle_steps .. K-1]`` by matching EAGLE-3's predicted tail
+           ``(d_{e-3}, d_{e-2}, d_{e-1})`` against request history & rejected tails.
+        4. Online GPU 3-Gram / 2-Gram Target Bank + Cross-Request GPU Corpus:
+           fills remaining tail slots from prompt, committed, and rejected logits
+           with optional ``VLLM_LLR_CORPUS_PATH`` pre-warming & tenant isolation.
+        5. Strict Losslessness: leaves ``RejectionSampler`` math untouched and
+           gates overlay strictly to greedy requests (``temperature == 0``).
+        """
 
         def __init__(
             self,
@@ -1295,32 +1671,136 @@ try:
             spec = vllm_config.speculative_config
             assert spec is not None
             opts = dict(getattr(spec, "speculator_options", None) or {})
-            self.min_suffix_len = int(opts.get("min_suffix_len", 4))
-            self.max_depth = int(opts.get("max_suffix_depth", 24))
             self._llr_max_num_reqs = int(vllm_config.scheduler_config.max_num_seqs)
             self._llr_max_model_len = int(vllm_config.model_config.max_model_len)
             self._llr_num_spec_steps = int(spec.num_speculative_tokens)
+            self.min_suffix_len = int(opts.get("min_suffix_len", 4))
+            self.max_depth = int(opts.get("max_suffix_depth", 24))
+
+            env_es = os.environ.get("VLLM_LLR_EAGLE_STEPS", "").strip()
+            default_es = (
+                min(self._llr_num_spec_steps, 4)
+                if self._llr_num_spec_steps >= 6
+                else self._llr_num_spec_steps
+            )
+            req_es = int(opts.get("eagle_steps", int(env_es) if env_es else default_es))
+            self._llr_eagle_steps = max(1, min(self._llr_num_spec_steps, req_es))
+            self._llr_enable_fast_path_skip = bool(opts.get("enable_fast_path_skip", True))
+
+            env_iso = os.environ.get("VLLM_LLR_TENANT_ISOLATION", "0").strip().lower() in (
+                "1", "true", "yes", "on",
+            )
+            tenant_isolation = bool(opts.get("tenant_isolation", env_iso))
+            self._llr_has_corpus = bool(opts.get("enable_corpus", not tenant_isolation)) and (
+                not tenant_isolation
+            )
+
             L = self._llr_max_model_len
             self.block_l = 256 if L >= 1024 else (128 if L >= 256 else max(16, triton.next_power_of_2(max(L, 1))))
             self.n_blocks = triton.cdiv(L, self.block_l)
             self.suffix_scratch = torch.zeros(
                 (self._llr_max_num_reqs, self.n_blocks), dtype=torch.int64, device=device
             )
+
+            # Fast-Path staging buffers (~16 KiB)
+            self._llr_fp_drafts = torch.zeros(
+                (self._llr_max_num_reqs, self._llr_num_spec_steps), dtype=torch.int64, device=device
+            )
+            self._llr_fp_mask = torch.zeros(self._llr_max_num_reqs, dtype=torch.int8, device=device)
+            self._llr_fp_count = torch.zeros(1, dtype=torch.int32, device=device)
+            self._llr_step_ctx: tuple[Any, ...] | None = None
+
+            # Cross-request GPU Corpus Ring (~3.0 MiB)
+            self._llr_corpus_len = int(opts.get("corpus_tokens", 262144))
+            self._llr_num_buckets = 16384
+            self._llr_corpus = torch.full(
+                (self._llr_corpus_len,), -1, dtype=torch.int32, device=device
+            )
+            self._llr_table = torch.full(
+                (2, self._llr_num_buckets, _BUCKET_SLOTS), -1, dtype=torch.int64, device=device
+            )
+            self._llr_corpus_head = torch.zeros(1, dtype=torch.int64, device=device)
+            self._llr_doc_seq = torch.zeros(1, dtype=torch.int64, device=device)
+            self._llr_ingest_out = torch.zeros(2, dtype=torch.int64, device=device)
+            self._llr_num_docs = 0
+
             self.llr_state = _LLRGPUState(
                 max_num_reqs=self._llr_max_num_reqs,
                 num_spec_steps=self._llr_num_spec_steps,
                 vocab_size=int(vllm_config.model_config.get_vocab_size()),
                 device=device,
                 enable_regraft=bool(opts.get("enable_regraft", True)),
-                enable_bank=False,
-                tenant_isolation=bool(opts.get("tenant_isolation", False)),
+                enable_bank=bool(opts.get("enable_ngram_bank", True)),
+                tenant_isolation=tenant_isolation,
             )
+
+            corpus_path = str(
+                opts.get("corpus_path", "") or os.environ.get("VLLM_LLR_CORPUS_PATH", "")
+            ).strip()
+            if corpus_path and pathlib.Path(corpus_path).is_file():
+                self._preload_repo_corpus(corpus_path)
+
             _ensure_rejection_sampler_hook()
             _ACTIVE_LLR_SPECULATORS[id(self.req_states)] = weakref.ref(self)
             logger.info(
-                "Initialized LLREagle3Speculator (K=%d, min_suffix_len=%d).",
+                "Initialized LLREagle3Speculator v2 (K=%d, eagle_steps=%d, min_suffix_len=%d, "
+                "fast_path_skip=%s, bank=%s, corpus=%s, tenant_isolation=%s).",
                 self._llr_num_spec_steps,
+                self._llr_eagle_steps,
                 self.min_suffix_len,
+                self._llr_enable_fast_path_skip,
+                self.llr_state.enable_bank,
+                self._llr_has_corpus,
+                tenant_isolation,
+            )
+
+        def _preload_repo_corpus(self, path: str) -> None:
+            from .repo_indexer import RepoCorpusIndexer
+
+            seqs = RepoCorpusIndexer.load_sequences(path)
+            if not seqs:
+                return
+            n_bank = self.llr_state.preload_sequences_into_bank(seqs)
+            if self._llr_has_corpus and HAS_TRITON:
+                flat: list[int] = []
+                max_cap = max(0, self._llr_corpus_len - 1)
+                for seq in seqs:
+                    if len(flat) + len(seq) + 1 > max_cap:
+                        break
+                    flat.extend(int(t) for t in seq)
+                    flat.append(-1)
+                if flat:
+                    doc_len = len(flat)
+                    tmp_ids = torch.tensor([flat], dtype=torch.int32, device=self.device)
+                    tmp_lens = torch.tensor([doc_len], dtype=torch.int32, device=self.device)
+                    docs_gpu = torch.tensor([0, 0], dtype=torch.int32, device=self.device)
+                    _suffix_ingest_kernel[(1, triton.cdiv(doc_len, _INGEST_BLOCK))](
+                        tmp_ids,
+                        tmp_ids.stride(0),
+                        docs_gpu,
+                        1,
+                        tmp_lens,
+                        self._llr_corpus,
+                        self._llr_corpus_len,
+                        self._llr_corpus_head,
+                        self._llr_doc_seq,
+                        self._llr_ingest_out[0:1],
+                        self._llr_ingest_out[1:2],
+                        self._llr_table,
+                        HASH_MUL=_HASH_MUL,
+                        NUM_BUCKETS=self._llr_num_buckets,
+                        SLOTS=_BUCKET_SLOTS,
+                        BLOCK=_INGEST_BLOCK,
+                        num_warps=4,
+                    )
+                    self._llr_corpus_head.copy_(self._llr_ingest_out[0:1])
+                    self._llr_doc_seq.copy_(self._llr_ingest_out[1:2])
+                    self._llr_num_docs += 1
+            logger.info(
+                "LLREagle3Speculator preloaded %d repo sequences (%d 3-grams) from %s.",
+                len(seqs),
+                n_bank,
+                path,
             )
 
         def harvest_rejected_logits(
@@ -1334,27 +1814,156 @@ try:
         def add_request(self, req_index: int) -> None:
             self.llr_state.bump_slot_gen(req_index)
 
+        def on_requests_finished(self, finished_req_ids: Any) -> None:
+            if not self._llr_has_corpus or not HAS_TRITON or not finished_req_ids:
+                return
+            req_states = self.req_states
+            docs: list[int] = []
+            for req_id in sorted(finished_req_ids):
+                slot = req_states.req_id_to_index.get(req_id)
+                if slot is None:
+                    continue
+                start = max(int(req_states.prompt_len.np[slot]) - _PROMPT_CONTEXT, 0)
+                docs += [slot, start]
+            if not docs:
+                return
+            num_docs = len(docs) // 2
+            if self._llr_num_docs + num_docs >= 1 << 31:
+                self._llr_table.fill_(-1)
+                self._llr_doc_seq.zero_()
+                self._llr_num_docs = 0
+            self._llr_num_docs += num_docs
+            docs_gpu = _async_tensor_h2d(docs, self.device, torch.int32)
+            token_ids = req_states.all_token_ids.gpu
+            _suffix_ingest_kernel[
+                (num_docs, triton.cdiv(self._llr_max_model_len, _INGEST_BLOCK))
+            ](
+                token_ids,
+                token_ids.stride(0),
+                docs_gpu,
+                num_docs,
+                req_states.total_len.gpu,
+                self._llr_corpus,
+                self._llr_corpus_len,
+                self._llr_corpus_head,
+                self._llr_doc_seq,
+                self._llr_ingest_out[0:1],
+                self._llr_ingest_out[1:2],
+                self._llr_table,
+                HASH_MUL=_HASH_MUL,
+                NUM_BUCKETS=self._llr_num_buckets,
+                SLOTS=_BUCKET_SLOTS,
+                BLOCK=_INGEST_BLOCK,
+                num_warps=4,
+            )
+            self._llr_corpus_head.copy_(self._llr_ingest_out[0:1])
+            self._llr_doc_seq.copy_(self._llr_ingest_out[1:2])
+
         def reset_state(self) -> None:
             self.llr_state.reset()
+            self._llr_corpus.fill_(-1)
+            self._llr_table.fill_(-1)
+            self._llr_corpus_head.zero_()
+            self._llr_doc_seq.zero_()
+            self._llr_num_docs = 0
 
         def get_llr_stats(self) -> dict[str, int]:
             return self.llr_state.get_stats()
 
-        @torch.inference_mode()
-        def propose(self, *args: Any, **kwargs: Any) -> torch.Tensor:
-            drafts = super().propose(*args, **kwargs)
-            dummy_run = bool(kwargs.get("dummy_run", False))
-            if dummy_run or not HAS_TRITON or self.draft_logits is not None:
-                return drafts
-            input_batch: InputBatch = args[0] if args else kwargs["input_batch"]
-            num_sampled: torch.Tensor = args[5] if len(args) > 5 else kwargs["num_sampled"]
-            last_sampled: torch.Tensor = args[7] if len(args) > 7 else kwargs["last_sampled"]
-            num_reqs = input_batch.num_reqs
-            if num_reqs <= 0:
-                return drafts
+        def _fused_multi_step_decode(
+            self,
+            num_reqs: int,
+            num_tokens_padded: int,
+            attn_metadata: dict[str, Any] | None,
+            slot_mappings: dict[str, torch.Tensor] | None,
+            num_tokens_across_dp: torch.Tensor | None,
+            cudagraph_runtime_mode: Any,
+            num_speculative_steps: int,
+        ) -> None:
+            eff_steps = min(num_speculative_steps, self._llr_eagle_steps)
+            super()._fused_multi_step_decode(
+                num_reqs,
+                num_tokens_padded,
+                attn_metadata,
+                slot_mappings,
+                num_tokens_across_dp,
+                cudagraph_runtime_mode,
+                eff_steps,
+            )
 
+        def _multi_step_decode(
+            self,
+            num_reqs: int,
+            skip_attn: bool,
+            batch_desc: Any,
+            num_tokens_across_dp: torch.Tensor | None,
+            seq_lens_cpu_upper_bound: torch.Tensor,
+            num_speculative_steps: int,
+        ) -> None:
+            eff_steps = min(num_speculative_steps, self._llr_eagle_steps)
+            super()._multi_step_decode(
+                num_reqs,
+                skip_attn,
+                batch_desc,
+                num_tokens_across_dp,
+                seq_lens_cpu_upper_bound,
+                eff_steps,
+            )
+
+        def _run_multi_step_decode(
+            self,
+            input_batch: "InputBatch",
+            num_rejected: torch.Tensor,
+            num_reqs: int,
+            skip_attn: bool,
+            dp_sync_state: Any,
+            seq_lens_cpu_upper_bound: torch.Tensor,
+            is_profile: bool,
+            num_speculative_steps: int,
+        ) -> None:
+            ctx = self._llr_step_ctx
+            eff_steps = min(num_speculative_steps, self._llr_eagle_steps)
+            if (
+                ctx is None
+                or not HAS_TRITON
+                or self.draft_logits is not None
+                or num_reqs <= 0
+                or is_profile
+            ):
+                super()._run_multi_step_decode(
+                    input_batch,
+                    num_rejected,
+                    num_reqs,
+                    skip_attn,
+                    dp_sync_state,
+                    seq_lens_cpu_upper_bound,
+                    is_profile,
+                    eff_steps,
+                )
+                return
+
+            num_sampled, last_sampled, temperature, dummy_run = ctx
+            if dummy_run:
+                super()._run_multi_step_decode(
+                    input_batch,
+                    num_rejected,
+                    num_reqs,
+                    skip_attn,
+                    dp_sync_state,
+                    seq_lens_cpu_upper_bound,
+                    is_profile,
+                    eff_steps,
+                )
+                return
+
+            K = self._llr_num_spec_steps
+            k_po2 = max(1, triton.next_power_of_2(K))
             token_ids = self.req_states.all_token_ids.gpu
             total_len = self.req_states.total_len.gpu
+            st = self.llr_state
+
+            # 1. Local suffix scan + pre-decode Fast-Path check (uses EAGLE-3's
+            #    1-pass prefill token `self.draft_tokens[:, 0]` for dual confirmation!).
             _suffix_local_scan_kernel[(num_reqs, self.n_blocks)](
                 token_ids,
                 token_ids.stride(0),
@@ -1368,31 +1977,141 @@ try:
                 BLOCK=self.block_l,
                 num_warps=4,
             )
-            st = self.llr_state
-            _llr_eagle_overlay_kernel[(num_reqs,)](
+            self._llr_fp_count.zero_()
+            _llr_eagle_v2_precheck_kernel[(num_reqs,)](
                 token_ids,
                 token_ids.stride(0),
                 input_batch.idx_mapping,
                 total_len,
+                st.req_gen,
                 num_sampled,
                 last_sampled.view(-1),
+                temperature.view(-1),
+                self.draft_tokens,
+                self.draft_tokens.stride(0),
                 self.suffix_scratch,
                 self.suffix_scratch.stride(0),
                 self.n_blocks,
                 self._llr_max_model_len + 1,
-                drafts,
+                self._llr_corpus,
+                self._llr_corpus_len,
+                self._llr_table,
                 st.spine_toks,
                 st.spine_len,
                 st.spine_kind,
                 st.spine_anchor,
+                st.rtail_toks,
+                st.rtail_len,
+                st.rtail_age,
+                st.bank3_key,
+                st.bank3_val,
+                st.bank2_key,
+                st.bank2_val,
+                self._llr_fp_drafts,
+                self._llr_fp_mask,
+                self._llr_fp_count,
                 st.stats,
+                HAS_CORPUS=self._llr_has_corpus,
+                ENABLE_REGRAFT=st.enable_regraft,
+                ENABLE_BANK=st.enable_bank,
+                TENANT_ISOLATION=st.tenant_isolation,
                 MIN_SUFFIX_LEN=self.min_suffix_len,
                 VOCAB_SIZE=st.vocab_size,
-                K=self._llr_num_spec_steps,
+                K=K,
+                K_PO2=k_po2,
                 NB_PO2=max(1, triton.next_power_of_2(self.n_blocks)),
-                num_warps=2,
+                NUM_BUCKETS=self._llr_num_buckets,
+                SLOTS=_BUCKET_SLOTS,
+                MAX_DEPTH=self.max_depth,
+                DEPTH_PO2=max(1, triton.next_power_of_2(self.max_depth)),
+                MAX_RTAIL_AGE=_MAX_ROLLING_TAIL_AGE,
+                HASH_MUL=_HASH_MUL,
+                BANK_MASK=_BANK_MASK,
+                TOK_BITS=_TOK_BITS,
+                TOK_MASK=_TOK_MASK,
+                TOK_LIMIT=_TOK_LIMIT,
+                num_warps=4,
             )
-            return drafts
+
+            # 2. Batch Zero-Decode Fast-Path Bypass: skip EAGLE-3 multi-step decode
+            #    completely when all active requests hit Fast-Path!
+            if (
+                self._llr_enable_fast_path_skip
+                and self.dp_size == 1
+                and int(self._llr_fp_count.item()) == num_reqs
+            ):
+                self.draft_tokens[:num_reqs, :K].copy_(self._llr_fp_drafts[:num_reqs, :K])
+                st.stats[8] += 1
+                return
+
+            # 3. Otherwise execute ONLY `eff_steps - 1` CUDA-graphed EAGLE-3 decode steps!
+            #    (Pass original `num_speculative_steps` so CUDA-graph lookup matches capture;
+            #    `_fused_multi_step_decode` / `_multi_step_decode` clamp to `eff_steps`.)
+            if eff_steps > 1:
+                super()._run_multi_step_decode(
+                    input_batch,
+                    num_rejected,
+                    num_reqs,
+                    skip_attn,
+                    dp_sync_state,
+                    seq_lens_cpu_upper_bound,
+                    is_profile,
+                    num_speculative_steps,
+                )
+
+            # 4. Merge Fast-Path rows + extend EAGLE-3 rows [eff_steps .. K-1] via
+            #    Mid-Chain Suffix Re-Anchor, Rolling Tail Re-Anchor & GPU 3-Gram Bank!
+            _llr_eagle_v2_postmerge_kernel[(num_reqs,)](
+                token_ids,
+                token_ids.stride(0),
+                input_batch.idx_mapping,
+                total_len,
+                st.req_gen,
+                num_sampled,
+                last_sampled.view(-1),
+                temperature.view(-1),
+                self.draft_tokens,
+                self.draft_tokens.stride(0),
+                self._llr_fp_drafts,
+                self._llr_fp_mask,
+                st.rtail_toks,
+                st.rtail_len,
+                st.rtail_age,
+                st.bank3_key,
+                st.bank3_val,
+                st.bank2_key,
+                st.bank2_val,
+                st.stats,
+                ENABLE_REGRAFT=st.enable_regraft,
+                ENABLE_BANK=st.enable_bank,
+                TENANT_ISOLATION=st.tenant_isolation,
+                VOCAB_SIZE=st.vocab_size,
+                K=K,
+                EAGLE_STEPS=eff_steps,
+                MAX_RTAIL_AGE=_MAX_ROLLING_TAIL_AGE,
+                HASH_MUL=_HASH_MUL,
+                BANK_MASK=_BANK_MASK,
+                TOK_BITS=_TOK_BITS,
+                TOK_MASK=_TOK_MASK,
+                TOK_LIMIT=_TOK_LIMIT,
+                SCAN_BLOCK=256,
+                num_warps=4,
+            )
+
+        @torch.inference_mode()
+        def propose(self, *args: Any, **kwargs: Any) -> torch.Tensor:
+            dummy_run = bool(kwargs.get("dummy_run", False))
+            num_sampled = args[5] if len(args) > 5 else kwargs.get("num_sampled")
+            last_sampled = args[7] if len(args) > 7 else kwargs.get("last_sampled")
+            temperature = args[9] if len(args) > 9 else kwargs.get("temperature")
+            if num_sampled is not None and last_sampled is not None and temperature is not None:
+                self._llr_step_ctx = (num_sampled, last_sampled, temperature, dummy_run)
+            else:
+                self._llr_step_ctx = None
+            try:
+                return super().propose(*args, **kwargs)
+            finally:
+                self._llr_step_ctx = None
 
 except Exception:
     pass
