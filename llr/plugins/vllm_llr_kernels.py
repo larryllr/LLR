@@ -1297,18 +1297,18 @@ try:
             opts = dict(getattr(spec, "speculator_options", None) or {})
             self.min_suffix_len = int(opts.get("min_suffix_len", 4))
             self.max_depth = int(opts.get("max_suffix_depth", 24))
-            self.max_num_reqs = int(vllm_config.scheduler_config.max_num_seqs)
-            self.max_model_len = int(vllm_config.model_config.max_model_len)
-            self.num_spec_steps = int(spec.num_speculative_tokens)
-            L = self.max_model_len
+            self._llr_max_num_reqs = int(vllm_config.scheduler_config.max_num_seqs)
+            self._llr_max_model_len = int(vllm_config.model_config.max_model_len)
+            self._llr_num_spec_steps = int(spec.num_speculative_tokens)
+            L = self._llr_max_model_len
             self.block_l = 256 if L >= 1024 else (128 if L >= 256 else max(16, triton.next_power_of_2(max(L, 1))))
             self.n_blocks = triton.cdiv(L, self.block_l)
             self.suffix_scratch = torch.zeros(
-                (self.max_num_reqs, self.n_blocks), dtype=torch.int64, device=device
+                (self._llr_max_num_reqs, self.n_blocks), dtype=torch.int64, device=device
             )
             self.llr_state = _LLRGPUState(
-                max_num_reqs=self.max_num_reqs,
-                num_spec_steps=self.num_spec_steps,
+                max_num_reqs=self._llr_max_num_reqs,
+                num_spec_steps=self._llr_num_spec_steps,
                 vocab_size=int(vllm_config.model_config.get_vocab_size()),
                 device=device,
                 enable_regraft=bool(opts.get("enable_regraft", True)),
@@ -1319,7 +1319,7 @@ try:
             _ACTIVE_LLR_SPECULATORS[id(self.req_states)] = weakref.ref(self)
             logger.info(
                 "Initialized LLREagle3Speculator (K=%d, min_suffix_len=%d).",
-                self.num_spec_steps,
+                self._llr_num_spec_steps,
                 self.min_suffix_len,
             )
 
@@ -1333,6 +1333,12 @@ try:
 
         def add_request(self, req_index: int) -> None:
             self.llr_state.bump_slot_gen(req_index)
+
+        def reset_state(self) -> None:
+            self.llr_state.reset()
+
+        def get_llr_stats(self) -> dict[str, int]:
+            return self.llr_state.get_stats()
 
         @torch.inference_mode()
         def propose(self, *args: Any, **kwargs: Any) -> torch.Tensor:
@@ -1357,7 +1363,7 @@ try:
                 num_sampled,
                 self.suffix_scratch,
                 self.suffix_scratch.stride(0),
-                self.max_model_len + 1,
+                self._llr_max_model_len + 1,
                 MAX_DEPTH=self.max_depth,
                 BLOCK=self.block_l,
                 num_warps=4,
@@ -1373,7 +1379,7 @@ try:
                 self.suffix_scratch,
                 self.suffix_scratch.stride(0),
                 self.n_blocks,
-                self.max_model_len + 1,
+                self._llr_max_model_len + 1,
                 drafts,
                 st.spine_toks,
                 st.spine_len,
@@ -1382,7 +1388,7 @@ try:
                 st.stats,
                 MIN_SUFFIX_LEN=self.min_suffix_len,
                 VOCAB_SIZE=st.vocab_size,
-                K=self.num_spec_steps,
+                K=self._llr_num_spec_steps,
                 NB_PO2=max(1, triton.next_power_of_2(self.n_blocks)),
                 num_warps=2,
             )

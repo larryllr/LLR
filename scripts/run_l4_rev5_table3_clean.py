@@ -54,6 +54,14 @@ def _git_info() -> dict[str, Any]:
 
 def _hf_rev(model_id: str) -> str:
     try:
+        from huggingface_hub import try_to_load_from_cache
+
+        p = try_to_load_from_cache(model_id, "config.json")
+        if isinstance(p, str):
+            return pathlib.Path(p).parent.name
+    except Exception:
+        pass
+    try:
         from huggingface_hub import snapshot_download
 
         return pathlib.Path(snapshot_download(model_id, local_files_only=True)).name
@@ -159,22 +167,27 @@ def eval_prompts_detailed(
             "wall_s": round(dt, 5),
             "tps": round(ntok / max(dt, 1e-9), 2),
         }
-        st = getattr(res, "stats", None)
-        if st is not None:
-            rec["steps"] = int(st.steps)
-            rec["tau"] = round(ntok / max(st.steps, 1), 3)
-            rec["graft_attempts"] = int(st.graft_attempts)
-            rec["graft_hits"] = int(st.graft_hits)
-            rec["graft_tokens"] = int(st.graft_tokens_accepted)
-            rec["fp_hits"] = int(st.fast_path_hits)
-            rec["sfx_fp"] = int(st.suffix_fast_path_hits)
-            rec["bank_hits"] = int(st.bank_hits)
-            rec["sub_hits"] = int(st.sub_hits)
-            rec["ins_hits"] = int(st.ins_hits)
-            rec["del_hits"] = int(st.del_hits)
-            if assert_zero_graft and int(st.graft_attempts) != 0:
+        tel = getattr(res, "telemetry", None)
+        if tel is not None:
+            passes = int(getattr(tel, "target_forward_passes", 0) or ntok)
+            sbl = getattr(tel, "salvaged_by_lineage", {}) or {}
+            gr_att = int(getattr(tel, "graft_attempts", 0) or 0)
+            gr_hit = int(getattr(tel, "graft_hits", 0) or 0)
+            rec["steps"] = passes
+            rec["tau"] = round(ntok / max(passes, 1), 3)
+            rec["graft_attempts"] = gr_att
+            rec["graft_hits"] = gr_hit
+            rec["graft_tokens"] = int(sbl.get("sub", 0)) + int(sbl.get("ins", 0)) + int(sbl.get("del", 0))
+            rec["fp_hits"] = int(getattr(tel, "fast_path_hits", 0) or 0)
+            rec["fp_bypasses"] = int(getattr(tel, "fast_path_bypasses", 0) or 0)
+            rec["sfx_tokens"] = int(sbl.get("suffix", 0))
+            rec["bank_tokens"] = int(sbl.get("bank", 0))
+            rec["sub_tokens"] = int(sbl.get("sub", 0))
+            rec["ins_tokens"] = int(sbl.get("ins", 0))
+            rec["del_tokens"] = int(sbl.get("del", 0))
+            if assert_zero_graft and gr_att != 0:
                 raise AssertionError(
-                    f"[{name}] Expected graft_attempts == 0 on {tid}, got {st.graft_attempts}"
+                    f"[{name}] Expected graft_attempts == 0 on {tid}, got {gr_att}"
                 )
         per_prompt.append(rec)
 
@@ -192,11 +205,12 @@ def eval_prompts_detailed(
             "graft_hits": sum(x.get("graft_hits", 0) for x in sub),
             "graft_tokens": sum(x.get("graft_tokens", 0) for x in sub),
             "fp_hits": sum(x.get("fp_hits", 0) for x in sub),
-            "sfx_fp": sum(x.get("sfx_fp", 0) for x in sub),
-            "bank_hits": sum(x.get("bank_hits", 0) for x in sub),
-            "sub_hits": sum(x.get("sub_hits", 0) for x in sub),
-            "ins_hits": sum(x.get("ins_hits", 0) for x in sub),
-            "del_hits": sum(x.get("del_hits", 0) for x in sub),
+            "fp_bypasses": sum(x.get("fp_bypasses", 0) for x in sub),
+            "sfx_tokens": sum(x.get("sfx_tokens", 0) for x in sub),
+            "bank_tokens": sum(x.get("bank_tokens", 0) for x in sub),
+            "sub_tokens": sum(x.get("sub_tokens", 0) for x in sub),
+            "ins_tokens": sum(x.get("ins_tokens", 0) for x in sub),
+            "del_tokens": sum(x.get("del_tokens", 0) for x in sub),
         }
 
     overall = _agg(per_prompt)
@@ -209,7 +223,7 @@ def eval_prompts_detailed(
         f"CE={by_split['high_repeat_code_edit']['tps']:6.2f} | "
         f"LowRep={by_split['low_repeat_he_mt']['tps']:6.2f} | "
         f"gr={overall['graft_hits']}/{overall['graft_attempts']} (gtok={overall['graft_tokens']}) "
-        f"fp={overall['fp_hits']} sfx={overall['sfx_fp']} bank={overall['bank_hits']}"
+        f"fp={overall['fp_hits']}/{overall['fp_bypasses']} sfx={overall['sfx_tokens']} bank={overall['bank_tokens']}"
     )
     return {"overall": overall, "by_split": by_split, "per_prompt": per_prompt, "outputs": outputs}
 
@@ -268,9 +282,10 @@ def main() -> int:
         enable_suffix_tree=False, enable_target_bank=False, enable_adaptive_controller=False,
         sampling=samp,
     )
-    cfg_c1 = LLRConfig.recommended(temperature=0.0)
-    cfg_c1b = copy.deepcopy(cfg_c1)
+    cfg_c1b = LLRConfig.recommended(temperature=0.0)
     cfg_c1b.enable_graft_fast_path = False
+    cfg_c1 = copy.deepcopy(cfg_c1b)
+    cfg_c1.enable_graft_fast_path = True
 
     cfg_c2 = copy.deepcopy(cfg_c1)
     cfg_c2.enable_sub = False
