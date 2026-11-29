@@ -877,3 +877,87 @@ def test_eagle3_non_injective_d2t_scatter_add() -> None:
     mapped = be.make_mapped_probs(draft_probs, cand_target_token=0, cand_prob=0.50)
     assert isinstance(mapped, torch.Tensor)
     assert torch.allclose(mapped, torch.tensor([0.50, 0.50, 0.0, 0.0]), atol=1e-6)
+
+
+def test_disabled_regraft_skips_spine_extraction() -> None:
+    """When enable_sub/ins/del are all False, LLREngine must skip counterfactual spine extraction (0 graft_attempts)."""
+    target = CallableModelBackend(16, lambda p: torch.tensor([0.0 if i != ((len(p) + 1) % 16) else 10.0 for i in range(16)]))
+    draft = CallableModelBackend(16, lambda p: torch.tensor([0.0 if i != ((len(p) + 2) % 16) else 10.0 for i in range(16)]))
+    for temp in (0.0, 1.0):
+        cfg = LLRConfig(
+            draft_len=3,
+            draft_branching=1,
+            draft_beam_width=1,
+            enable_sub=False,
+            enable_ins=False,
+            enable_del=False,
+            enable_suffix_tree=True,
+            enable_target_bank=True,
+            enable_fast_path=False,
+            sampling=SamplingConfig(temperature=temp),
+        )
+        res = LLREngine(target, draft, config=cfg, mode="llr").generate([1, 2], max_new_tokens=6, seed=7)
+        assert res.telemetry.total_rejections > 0
+        assert res.telemetry.graft_attempts == 0
+
+
+def test_standard_chain_respects_max_tree_nodes_budget() -> None:
+    """Standard 1D chain drafting must honor max_tree_nodes=1 / draft_max_nodes=1 even when draft_len > 1."""
+    observed_sizes: list[int] = []
+
+    class _CountingTarget(CallableModelBackend):
+        def forward_tree(self, tree, cache, kv_len=0):
+            observed_sizes.append(len(tree))
+            return super().forward_tree(tree, cache, kv_len=kv_len)
+
+    target = _CountingTarget(16, lambda p: torch.tensor([5.0 if i == 1 else 0.0 for i in range(16)]))
+    draft = CallableModelBackend(16, lambda p: torch.tensor([5.0 if i == 2 else 0.0 for i in range(16)]))
+    cfg = LLRConfig(
+        draft_len=3,
+        draft_branching=1,
+        draft_beam_width=1,
+        draft_max_nodes=1,
+        max_tree_nodes=1,
+        enable_sub=False,
+        enable_ins=False,
+        enable_del=False,
+        enable_suffix_tree=False,
+        enable_target_bank=False,
+        enable_fast_path=False,
+        enable_adaptive_controller=False,
+    )
+    res = LLREngine(target, draft, config=cfg, mode="llr").generate([0], max_new_tokens=4)
+    assert res.generated_ids == [1, 1, 1, 1]
+    assert observed_sizes and max(observed_sizes) == 1
+
+
+def test_server_passes_max_cache_len_to_eagle3() -> None:
+    """llr.server.cli_main must propagate --max-cache-len to Eagle3DraftModel.from_pretrained."""
+    import inspect
+    from llr import server
+
+    src = inspect.getsource(server.cli_main)
+    assert "max_cache_len=int(args.max_cache_len)" in src
+    assert src.count("max_cache_len=int(args.max_cache_len)") >= 2
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required for CPU-staged FP8->CUDA test")
+def test_cpu_staged_fp8_to_cuda_forward() -> None:
+    """CPU-staged FP8LinearSM89 must work on SM89 GPUs both with target_device='cuda' and deferred .to('cuda')."""
+    from llr.quant import quantize_target_fp8_sm89
+
+    torch.manual_seed(0)
+    x = torch.randn(4, 256, device="cuda", dtype=torch.bfloat16)
+
+    mod1 = torch.nn.Sequential(torch.nn.Linear(256, 256, bias=False, dtype=torch.bfloat16)).eval()
+    s1 = quantize_target_fp8_sm89(mod1, rowwise=True, target_device="cuda")
+    assert s1.layers_quantized == 1
+    y1 = mod1(x)
+    assert y1.shape == (4, 256) and torch.isfinite(y1).all()
+
+    mod2 = torch.nn.Sequential(torch.nn.Linear(256, 256, bias=False, dtype=torch.bfloat16)).eval()
+    s2 = quantize_target_fp8_sm89(mod2, rowwise=True, target_device=None)
+    assert s2.layers_quantized == 1
+    y2 = mod2.to("cuda")(x)
+    assert y2.shape == (4, 256) and torch.isfinite(y2).all()
+

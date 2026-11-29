@@ -236,11 +236,14 @@ def cli_main(argv: list[str] | None = None) -> int:
     if args.fuse_ops:
         opt_sum = optimize_target_model_lossless(model)
         print(f"[llr-serve] Fused {opt_sum.rms_norms_fused} RMSNorm + {opt_sum.mlps_fused} SwiGLU MLP layers", flush=True)
+    dst_dev = "cuda" if torch.cuda.is_available() else None
     if args.quant == "fp8":
-        q = quantize_target_fp8_sm89(model, quantize_lm_head=True, rowwise=True)
-        print(f"[llr-serve] Rowwise FP8 quantized {q.layers_quantized} layers ({q.compression_ratio:.2f}x)", flush=True)
+        q = quantize_target_fp8_sm89(model, quantize_lm_head=True, rowwise=True, target_device=dst_dev)
+        print(f"[llr-serve] FP8 ({q.scheme}) quantized {q.layers_quantized} layers ({q.compression_ratio:.2f}x)", flush=True)
     elif args.quant == "int4":
-        q = quantize_target_int4_triton(model, group_size=128, quantize_lm_head_fp8=True)
+        q = quantize_target_int4_triton(
+            model, group_size=128, quantize_lm_head_fp8=True, target_device=dst_dev
+        )
         print(f"[llr-serve] W4A16+FP8Head quantized {q.layers_quantized} layers ({q.compression_ratio:.2f}x)", flush=True)
     if load_dev != "cuda" and torch.cuda.is_available():
         model = model.to("cuda")
@@ -258,7 +261,11 @@ def cli_main(argv: list[str] | None = None) -> int:
     if args.eagle3:
         target_be.enable_eagle3_aux_capture()
         e3 = Eagle3DraftModel.from_pretrained(
-            args.eagle3, target_embed_weight=model.get_input_embeddings().weight, device="cuda", dtype=torch.bfloat16
+            args.eagle3,
+            target_embed_weight=model.get_input_embeddings().weight,
+            device="cuda",
+            dtype=torch.bfloat16,
+            max_cache_len=int(args.max_cache_len),
         )
         e3.quantize_fp8_sm89(quantize_lm_head=True, quantize_fc=True)
         draft_be = Eagle3DraftBackend(e3, use_cuda_graph=True)

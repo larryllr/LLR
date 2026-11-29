@@ -110,12 +110,21 @@ class FP8LinearSM89(nn.Module):
     activation-scale drift while halving HBM weight bandwidth.
     """
 
-    def __init__(self, linear: nn.Linear, rowwise: bool = True) -> None:
+    def __init__(
+        self,
+        linear: nn.Linear,
+        rowwise: bool = True,
+        target_device: str | torch.device | None = None,
+    ) -> None:
         super().__init__()
         self.in_features = int(linear.in_features)
         self.out_features = int(linear.out_features)
         dev = linear.weight.device
-        use_rw = bool(rowwise) and (dev.type != "cuda" or _supports_rowwise_scaled_mm(dev))
+        # When staging quantization on CPU for a known CUDA target (`target_device="cuda"`),
+        # probe that CUDA device so SM89 GPUs without cuBLASLt rowwise `_scaled_mm` select
+        # hardware tensorwise `_scaled_mm` immediately instead of dequant fallback.
+        probe_dev = torch.device(target_device) if target_device is not None else dev
+        use_rw = bool(rowwise) and (probe_dev.type != "cuda" or _supports_rowwise_scaled_mm(probe_dev))
         self.rowwise = use_rw
 
         with torch.no_grad():
@@ -164,7 +173,11 @@ class FP8LinearSM89(nn.Module):
         x2d = x.reshape(-1, self.in_features)
         m = x2d.shape[0]
 
-        if x2d.device.type != "cuda" or not hasattr(torch, "_scaled_mm"):
+        if (
+            x2d.device.type != "cuda"
+            or not hasattr(torch, "_scaled_mm")
+            or (self.rowwise and not _supports_rowwise_scaled_mm(x2d.device))
+        ):
             if self.rowwise:
                 w_deq = (self.w_fp8.to(torch.float32) * self.w_scale.view(self.out_features, 1)).to(x.dtype)
             else:
@@ -217,8 +230,9 @@ def quantize_target_fp8_sm89(
     rowwise: bool = True,
     skip_names: Iterable[str] = (),
     min_dim: int = 256,
+    target_device: str | torch.device | None = None,
 ) -> QuantSummary:
-    """In-place quantize eligible Target linear layers to SM89/SM120 Rowwise FP8 (2x less HBM)."""
+    """In-place quantize eligible Target linear layers to SM89/SM120 FP8 (2x less HBM)."""
     skips = set(skip_names)
     if not quantize_lm_head:
         skips.add("lm_head")
@@ -227,6 +241,7 @@ def quantize_target_fp8_sm89(
     s_count = 0
     orig_b = 0
     quant_b = 0
+    any_rowwise = False
     for parent_name, leaf in _iter_linear_module_paths(model, skips):
         parent = model.get_submodule(parent_name) if parent_name else model
         lin = getattr(parent, leaf)
@@ -240,7 +255,10 @@ def quantize_target_fp8_sm89(
             s_count += 1
             continue
         orig_b += int(lin.weight.numel() * lin.weight.element_size())
-        fp8_mod = FP8LinearSM89(lin, rowwise=rowwise)
+        fp8_mod = FP8LinearSM89(lin, rowwise=rowwise, target_device=target_device)
+        if target_device is not None:
+            fp8_mod = fp8_mod.to(target_device)
+        any_rowwise = any_rowwise or fp8_mod.rowwise
         quant_b += fp8_mod.weight_nbytes
         setattr(parent, leaf, fp8_mod)
         del lin
@@ -249,7 +267,7 @@ def quantize_target_fp8_sm89(
             torch.cuda.empty_cache()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
-    scheme_name = "fp8_sm89_rowwise" if rowwise else "fp8_sm89_tensor"
+    scheme_name = "fp8_sm89_rowwise" if any_rowwise else "fp8_sm89_tensor"
     return QuantSummary(scheme_name, q_count, s_count, orig_b, quant_b)
 
 
@@ -619,11 +637,12 @@ def quantize_target_int4_triton(
     quantize_lm_head_fp8: bool = False,
     skip_names: Iterable[str] = (),
     min_dim: int = 256,
+    target_device: str | torch.device | None = None,
 ) -> QuantSummary:
     """In-place quantize eligible Target linear layers to Single-Read Split-K Triton W4A16 INT4.
 
     Pass ``quantize_lm_head_fp8=True`` for the recommended hybrid preset: INT4 on all
-    transformer blocks (~3.88x smaller) + Per-Token Rowwise FP8 on ``lm_head`` (halving
+    transformer blocks (~3.88x smaller) + SM89/SM120 FP8 on ``lm_head`` (halving
     the 1.24 GB output head bandwidth while keeping full vocabulary precision).
     """
     skips = set(skip_names)
@@ -648,6 +667,8 @@ def quantize_target_int4_triton(
             continue
         orig_b += int(lin.weight.numel() * lin.weight.element_size())
         w4_mod = W4A16TritonLinear(lin, group_size=group_size)
+        if target_device is not None:
+            w4_mod = w4_mod.to(target_device)
         quant_b += w4_mod.weight_nbytes
         setattr(parent, leaf, w4_mod)
         del lin
@@ -663,7 +684,9 @@ def quantize_target_int4_triton(
             lin = getattr(parent, leaf)
             if isinstance(lin, nn.Linear) and lin.in_features % 16 == 0 and lin.out_features % 16 == 0:
                 orig_b += int(lin.weight.numel() * lin.weight.element_size())
-                fp8_head = FP8LinearSM89(lin, rowwise=True)
+                fp8_head = FP8LinearSM89(lin, rowwise=True, target_device=target_device)
+                if target_device is not None:
+                    fp8_head = fp8_head.to(target_device)
                 quant_b += fp8_head.weight_nbytes
                 setattr(parent, leaf, fp8_head)
                 del lin

@@ -180,8 +180,8 @@ def draw_panel_c_temp(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int])
     f_v = load_font(12, bold=True)
     f_b = load_font(12, bold=True)
 
-    title = "C. Stochastic Temperature Sweep (N=12 Mixed)"
-    sub = "Qwen3-8B BF16 on L4 (top_p=0.9, Cross-Round Exact): +24.6% to +28.5% vs Tree"
+    title = "C. Clean Post-CE4 Temperature Sweep (N=12 Mixed)"
+    sub = "Qwen3-8B BF16 on L4 (top_p=0.9, Baseline gr=0): +22.0% to +24.6% vs Tree"
     draw.text(((x0 + x1 - draw.textbbox((0, 0), title, font=f_t)[2]) // 2, y0 + 12), title, fill=(18, 26, 42), font=f_t)
     draw.text(((x0 + x1 - draw.textbbox((0, 0), sub, font=f_s)[2]) // 2, y0 + 36), sub, fill=(92, 104, 122), font=f_s)
 
@@ -201,11 +201,11 @@ def draw_panel_c_temp(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int])
 
     groups = ["T = 0.0\n(Greedy)", "T = 0.6\n(top_p=0.9)", "T = 0.8\n(top_p=0.9)", "T = 1.0\n(top_p=0.9)"]
     series = [
-        ("AR Baseline", (148, 163, 184), [15.82, 15.82, 15.82, 15.82]),
-        ("Vanilla E3-Tree", (37, 99, 235), [41.74, 36.87, 36.49, 37.95]),
-        ("LLR Full (Exact)", (220, 38, 38), [54.57, 45.93, 46.90, 47.36]),
+        ("AR Baseline", (148, 163, 184), [15.78, 15.78, 15.78, 15.78]),
+        ("Vanilla E3 (gr=0)", (37, 99, 235), [41.65, 37.86, 36.75, 37.69]),
+        ("LLR Full (Exact)", (220, 38, 38), [54.57, 46.17, 45.81, 46.96]),
     ]
-    badges = ["+30.8% (3.45x)", "+24.6% (2.90x)", "+28.5% (2.96x)", "+24.8% (2.99x)"]
+    badges = ["+31.0% (3.46x)", "+22.0% (2.93x)", "+24.6% (2.90x)", "+24.6% (2.98x)"]
 
     gw = (px1 - px0) / len(groups)
     bar_area = gw * 0.74

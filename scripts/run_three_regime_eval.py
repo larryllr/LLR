@@ -289,7 +289,17 @@ def run_stage1_qwen3(out_json: pathlib.Path, qwen_id: str, eagle3_id: str, llama
     e3_model.quantize_fp8_sm89(quantize_lm_head=True, quantize_fc=True)
     draft_e3 = Eagle3DraftBackend(e3_model, use_cuda_graph=True, graph_buckets=(1, 4, 8))
 
-    out: dict[str, Any] = {"env": env, "models": {"qwen3": qwen_id, "eagle3": eagle3_id, "llama31": llama_id}, "configs": {}}
+    try:
+        git_sha = subprocess.check_output(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], text=True).strip()
+    except Exception:
+        git_sha = "unknown"
+    out: dict[str, Any] = {
+        "git_commit": git_sha,
+        "env": env,
+        "seeds": {"sampling_base_seed": 1234, "bootstrap_seed": 20261129},
+        "models": {"qwen3": qwen_id, "eagle3": eagle3_id, "llama31": llama_id},
+        "configs": {},
+    }
 
     # V1: Cross-Round Filtration-Exact T>0 Sweep (N=12 mixed)
     raw_t = build_temp_sweep_prompts(tok)
@@ -312,7 +322,10 @@ def run_stage1_qwen3(out_json: pathlib.Path, qwen_id: str, eagle3_id: str, llama
     for temp in (0.0, 0.6, 0.8, 1.0):
         samp = SamplingConfig(temperature=temp, top_p=0.9 if temp > 0 else 1.0)
         cfg_llr = LLRConfig.recommended(temperature=temp, top_p=0.9 if temp > 0 else 1.0)
-        r_tr = eval_prompts_detailed(f"V1_E3Tree_T{temp:.1f}", LLREngine(target_triton, draft_e3, cfg_tree), t_prompts, samp, eos_id)
+        r_tr = eval_prompts_detailed(
+            f"V1_E3Tree_T{temp:.1f}", LLREngine(target_triton, draft_e3, cfg_tree, mode="std_sd"), t_prompts, samp, eos_id
+        )
+        assert r_tr["graft_attempts"] == 0, f"Vanilla baseline must have 0 graft_attempts, got {r_tr['graft_attempts']}"
         r_ll = eval_prompts_detailed(f"V1_LLR_Exact_T{temp:.1f}", LLREngine(target_triton, draft_e3, cfg_llr), t_prompts, samp, eos_id)
         ci = paired_bootstrap_ci(r_ll["per_prompt"], r_tr["per_prompt"])
         v1["temperatures"][f"{temp:.1f}"] = {
@@ -357,15 +370,18 @@ def run_stage1_qwen3(out_json: pathlib.Path, qwen_id: str, eagle3_id: str, llama
     cfg_m4 = LLRConfig.recommended(temperature=0.0)
 
     runs_v2: dict[str, Any] = {}
-    for name, cfg in [
-        ("M0_vanilla_mtp_chain", cfg_m0),
-        ("M1_mtp_plus_regraft_b16", cfg_m1),
-        ("M2_mtp_plus_regraft_bank_b16", cfg_m2),
-        ("M3_mtp_plus_full_llr", cfg_m3),
-        ("M4_full_llr_tree", cfg_m4),
+    for name, cfg, run_mode in [
+        ("M0_vanilla_mtp_chain", cfg_m0, "std_sd"),
+        ("M1_mtp_plus_regraft_b16", cfg_m1, "llr"),
+        ("M2_mtp_plus_regraft_bank_b16", cfg_m2, "llr"),
+        ("M3_mtp_plus_full_llr", cfg_m3, "llr"),
+        ("M4_full_llr_tree", cfg_m4, "llr"),
     ]:
         out["configs"][name] = dataclasses.asdict(cfg)
-        runs_v2[name] = eval_prompts_detailed(name, LLREngine(target_triton, draft_e3, cfg), prompts32, samp0, eos_id)
+        runs_v2[name] = eval_prompts_detailed(
+            name, LLREngine(target_triton, draft_e3, cfg, mode=run_mode), prompts32, samp0, eos_id
+        )
+    assert runs_v2["M0_vanilla_mtp_chain"]["graft_attempts"] == 0, "M0 must have 0 graft_attempts!"
 
     def _pair_splits(a_key: str, b_key: str) -> dict[str, Any]:
         pa, pb = runs_v2[a_key]["per_prompt"], runs_v2[b_key]["per_prompt"]
@@ -425,6 +441,7 @@ def run_stage2_llama(out_json: pathlib.Path, llama_id: str) -> None:
 
     r_ar = eval_prompts_detailed("L_AR_Triton", StandardARDecoder(target_triton), prompts24, samp0, eos_id)
     r_no = eval_prompts_detailed("L_ZD_wo_regraft", LLREngine(target_triton, None, cfg_zd_no_reg), prompts24, samp0, eos_id)
+    assert r_no["graft_attempts"] == 0, f"ZD_wo_regraft must have 0 graft_attempts, got {r_no['graft_attempts']}"
     r_fu = eval_prompts_detailed("L_ZD_full", LLREngine(target_triton, None, cfg_zd_full), prompts24, samp0, eos_id)
 
     pa, pb, par = r_fu["per_prompt"], r_no["per_prompt"], r_ar["per_prompt"]

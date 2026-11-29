@@ -1103,11 +1103,17 @@ class LLREngine:
         tel: DecodeTelemetry,
         sync_timing: bool,
         depth_override: int | None = None,
+        max_nodes: int | None = None,
     ) -> tuple[DraftTree, list[int]]:
         """Build standard chain (b=1) or shallow tree (b>1) DraftTree rooted at ``root_token``."""
         assert self.draft is not None
         gamma = self.config.draft_len if depth_override is None else max(0, int(depth_override))
-        if gamma <= 0:
+        node_cap = (
+            max(1, min(int(self.config.max_tree_nodes), int(self.config.draft_max_nodes)))
+            if max_nodes is None
+            else max(1, int(max_nodes))
+        )
+        if gamma <= 0 or node_cap <= 1:
             return DraftTree(root_token=root_token), draft_history
 
         _sync_cuda_if_needed(self.draft.device, sync_timing)
@@ -1128,24 +1134,28 @@ class LLREngine:
         depth1_nodes: list[int] = []
         if sampling.is_greedy:
             if branching == 1:
-                c_idx = tree.add_child(0, int(torch.argmax(root_logits).item()), lineage="draft", q_probs=None)
+                c_idx = tree.add_child(
+                    0, int(torch.argmax(root_logits).item()), lineage="draft", q_probs=None, max_nodes=node_cap
+                )
                 if c_idx is not None:
                     depth1_nodes.append(c_idx)
             else:
                 _top_vals, top_idx = torch.topk(root_logits, k=min(branching, root_logits.shape[0]))
                 for tid in top_idx.tolist():
-                    c_idx = tree.add_child(0, int(tid), lineage="draft", q_probs=None)
+                    if len(tree) >= node_cap:
+                        break
+                    c_idx = tree.add_child(0, int(tid), lineage="draft", q_probs=None, max_nodes=node_cap)
                     if c_idx is not None:
                         depth1_nodes.append(c_idx)
         else:
             base_q = logits_to_probs(root_logits, sampling)
             cur_q = base_q.clone()
             for _ in range(branching):
-                if cur_q.sum().item() <= 1e-12:
+                if tree.virtual_nodes >= node_cap or cur_q.sum().item() <= 1e-12:
                     break
                 cur_q = cur_q / cur_q.sum()
                 cand_tok = sample_from_probs(cur_q, generator=rng)
-                c_idx = tree.add_child(0, cand_tok, lineage="draft", q_probs=cur_q.clone())
+                c_idx = tree.add_child(0, cand_tok, lineage="draft", q_probs=cur_q.clone(), max_nodes=node_cap)
                 if c_idx is not None:
                     depth1_nodes.append(c_idx)
                 cur_q[cand_tok] = 0.0
@@ -1158,26 +1168,28 @@ class LLREngine:
         curr_idx = depth1_nodes[0]
         curr_tok = tree.nodes[curr_idx].token_id
         for _step in range(1, gamma):
+            if tree.virtual_nodes >= node_cap:
+                break
             pos = len(draft_history)
             if is_static:
                 if sampling.is_greedy:
                     nxt_tok = self.draft.step_1tok_greedy(curr_tok, draft_cache, pos)  # type: ignore[attr-defined]
-                    nxt_idx = tree.add_child(curr_idx, nxt_tok, lineage="draft", q_probs=None)
+                    nxt_idx = tree.add_child(curr_idx, nxt_tok, lineage="draft", q_probs=None, max_nodes=node_cap)
                 else:
                     d_logits = self.draft.step_1tok_logits(curr_tok, draft_cache, pos)  # type: ignore[attr-defined]
                     q_probs = logits_to_probs(d_logits, sampling)
                     nxt_tok = sample_from_probs(q_probs, generator=rng)
-                    nxt_idx = tree.add_child(curr_idx, nxt_tok, lineage="draft", q_probs=q_probs)
+                    nxt_idx = tree.add_child(curr_idx, nxt_tok, lineage="draft", q_probs=q_probs, max_nodes=node_cap)
             else:
                 step_tensor = torch.tensor([[curr_tok]], dtype=torch.long, device=self.draft.device)
                 d_logits = self.draft.forward_sequence(step_tensor, draft_cache, start_pos=pos)[-1]
                 if sampling.is_greedy:
                     nxt_tok = int(torch.argmax(d_logits).item())
-                    nxt_idx = tree.add_child(curr_idx, nxt_tok, lineage="draft", q_probs=None)
+                    nxt_idx = tree.add_child(curr_idx, nxt_tok, lineage="draft", q_probs=None, max_nodes=node_cap)
                 else:
                     q_probs = logits_to_probs(d_logits, sampling)
                     nxt_tok = sample_from_probs(q_probs, generator=rng)
-                    nxt_idx = tree.add_child(curr_idx, nxt_tok, lineage="draft", q_probs=q_probs)
+                    nxt_idx = tree.add_child(curr_idx, nxt_tok, lineage="draft", q_probs=q_probs, max_nodes=node_cap)
             tel.draft_forward_passes += 1
             draft_history.append(curr_tok)
             if nxt_idx is None:
@@ -1188,28 +1200,30 @@ class LLREngine:
         if branching > 1 and len(depth1_nodes) > 1 and gamma >= 2:
             anchor_len = desired_len
             for sec_idx in depth1_nodes[1:]:
+                if tree.virtual_nodes >= node_cap:
+                    break
                 sec_tok = tree.nodes[sec_idx].token_id
                 crop_kv_cache(draft_cache, anchor_len)
                 draft_history = draft_history[:anchor_len]
                 if is_static:
                     if sampling.is_greedy:
                         nxt_tok = self.draft.step_1tok_greedy(sec_tok, draft_cache, anchor_len)  # type: ignore[attr-defined]
-                        tree.add_child(sec_idx, nxt_tok, lineage="draft", q_probs=None)
+                        tree.add_child(sec_idx, nxt_tok, lineage="draft", q_probs=None, max_nodes=node_cap)
                     else:
                         d_logits = self.draft.step_1tok_logits(sec_tok, draft_cache, anchor_len)  # type: ignore[attr-defined]
                         q_probs = logits_to_probs(d_logits, sampling)
                         nxt_tok = sample_from_probs(q_probs, generator=rng)
-                        tree.add_child(sec_idx, nxt_tok, lineage="draft", q_probs=q_probs)
+                        tree.add_child(sec_idx, nxt_tok, lineage="draft", q_probs=q_probs, max_nodes=node_cap)
                 else:
                     step_tensor = torch.tensor([[sec_tok]], dtype=torch.long, device=self.draft.device)
                     d_logits = self.draft.forward_sequence(step_tensor, draft_cache, start_pos=anchor_len)[-1]
                     if sampling.is_greedy:
                         nxt_tok = int(torch.argmax(d_logits).item())
-                        tree.add_child(sec_idx, nxt_tok, lineage="draft", q_probs=None)
+                        tree.add_child(sec_idx, nxt_tok, lineage="draft", q_probs=None, max_nodes=node_cap)
                     else:
                         q_probs = logits_to_probs(d_logits, sampling)
                         nxt_tok = sample_from_probs(q_probs, generator=rng)
-                        tree.add_child(sec_idx, nxt_tok, lineage="draft", q_probs=q_probs)
+                        tree.add_child(sec_idx, nxt_tok, lineage="draft", q_probs=q_probs, max_nodes=node_cap)
                 tel.draft_forward_passes += 1
                 draft_history.append(sec_tok)
 
@@ -1904,6 +1918,9 @@ class LLREngine:
         if use_graft and self.config.enable_target_bank:
             target_bank = TargetTransitionBank(top_k=self.config.target_bank_top_k)
 
+        use_regraft_spines = bool(
+            use_graft and (self.config.enable_sub or self.config.enable_ins or self.config.enable_del)
+        )
         use_suffix_fp = (
             self.config.enable_suffix_fast_path
             if self.config.enable_suffix_fast_path is not None
@@ -2029,7 +2046,9 @@ class LLREngine:
                 ):
                     depth_override = min(self.config.hybrid_half_draft_depth, max_step_depth)
 
-                if is_eagle3:
+                if eff_max_tree_nodes <= 1:
+                    reg_tree = DraftTree(root_token=pending_root)
+                elif is_eagle3:
                     eff_max_depth = (
                         depth_override
                         if depth_override is not None
@@ -2089,6 +2108,7 @@ class LLREngine:
                         tel=tel,
                         sync_timing=sync_timing,
                         depth_override=eff_gamma,
+                        max_nodes=min(eff_max_tree_nodes, int(self.config.draft_max_nodes)),
                     )
 
             if has_aux_overlay:
@@ -2247,7 +2267,7 @@ class LLREngine:
             new_remaining = max_new_tokens - len(generated)
             if res.rejected_child_indices:
                 tel.total_rejections += 1
-                if use_graft and new_remaining > 1:
+                if use_regraft_spines and new_remaining > 1:
                     need_ent = bool(use_graft_fp or self.config.enable_hybrid_half_draft)
                     eff_spine_cap = (
                         self.config.max_spine_len
