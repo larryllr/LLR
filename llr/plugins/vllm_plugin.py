@@ -67,12 +67,34 @@ def _build_vllm_speculator_configs() -> tuple[type[Any], type[Any]] | None:
         supported_options = frozenset({"speculator_options"})
 
     class LLREagle3SpeculatorConfig(Eagle3SpeculatorConfig):
-        """Neural EAGLE-3 + GPU Triton LLR Suffix/Del-Spine Hybrid speculator."""
+        """Neural EAGLE-3 + GPU Triton LLR v3 (FP8 Draft + Fast-Path + Adaptive Verification)."""
 
         base_method = "eagle3"
         speculator_class = "llr.plugins.vllm_llr_kernels.LLREagle3Speculator"
         prefer_dense_token_history = True
-        supported_options = frozenset({"draft_lm_head_quantization", "speculator_options"})
+        adaptive_verification_uses_draft_logits = False
+        supported_options = frozenset(
+            {"draft_lm_head_quantization", "quantization", "speculator_options"}
+        )
+
+        @classmethod
+        def configure(cls, spec: Any) -> None:
+            opts = dict(getattr(spec, "speculator_options", None) or {})
+            env_fp8 = os.environ.get("VLLM_LLR_QUANTIZE_DRAFT_FP8", "").strip().lower()
+            if env_fp8 in ("0", "false", "no", "off"):
+                want_fp8 = False
+            elif env_fp8 in ("1", "true", "yes", "on"):
+                want_fp8 = True
+            else:
+                want_fp8 = bool(opts.get("quantize_draft_fp8", True))
+            if want_fp8 and getattr(spec, "quantization", None) is None and torch.cuda.is_available():
+                try:
+                    major, minor = torch.cuda.get_device_capability()
+                    if major * 10 + minor >= 89:
+                        spec.quantization = "fp8_per_channel"
+                except Exception:
+                    pass
+            super().configure(spec)
 
     return LLRSpeculatorConfig, LLREagle3SpeculatorConfig
 

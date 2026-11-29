@@ -733,7 +733,52 @@ if HAS_TRITON:
                 tl.atomic_add(stats_ptr + 7, bank_added)
 
         if (used_llr != 0) | (filled != s_valid):
+            if ADAPTIVE:
+                for k in tl.static_range(K):
+                    if k >= filled:
+                        tl.store(conf_ptr + b * K + k, 0.0)
             tl.store(num_valid_ptr + b, filled.to(tl.int32))
+
+    @triton.jit
+    def _corpus_midchain_lookup(
+        e_m1,
+        e_m2,
+        e_m3,
+        table_ptr,
+        corpus_ptr,
+        corpus_len,
+        HASH_MUL: tl.constexpr,
+        NUM_BUCKETS: tl.constexpr,
+        SLOTS: tl.constexpr,
+    ):
+        """Fast 2-token bucket corpus probe on EAGLE-3's tail (e_m3, e_m2, e_m1).
+
+        Returns ``(best_cpos, best_mlen)`` where ``corpus_ptr[best_cpos]`` is
+        the first continuation token after ``e_m1``.
+        """
+        hv = (tl.zeros((), tl.int64) ^ e_m1) * HASH_MUL
+        hv = (hv ^ e_m2) * HASH_MUL
+        bkt2 = (((hv >> 32) ^ hv) & 0x7FFFFFFFFFFFFFFF) % NUM_BUCKETS
+        base = (NUM_BUCKETS + bkt2) * SLOTS
+        best_cpos = tl.zeros((), tl.int64) - 1
+        best_mlen = tl.zeros((), tl.int64)
+        for s in tl.static_range(SLOTS):
+            val = tl.load(table_ptr + base + s)
+            cpos = val & 0xFFFFFFFF
+            if (val >= 0) & (cpos >= 2) & (cpos < corpus_len):
+                c_m1 = tl.load(corpus_ptr + cpos - 1).to(tl.int64)
+                c_m2 = tl.load(corpus_ptr + cpos - 2).to(tl.int64)
+                nxt = tl.load(corpus_ptr + cpos).to(tl.int64)
+                if (c_m1 == e_m1) & (c_m2 == e_m2) & (nxt >= 0):
+                    mlen = tl.full((), 2, tl.int64)
+                    if (e_m3 >= 0) & (cpos >= 3):
+                        c_m3 = tl.load(corpus_ptr + cpos - 3).to(tl.int64)
+                        if c_m3 == e_m3:
+                            mlen = tl.full((), 3, tl.int64)
+                    if (mlen > best_mlen) | ((mlen == best_mlen) & (cpos > best_cpos)):
+                        best_mlen = mlen
+                        best_cpos = cpos
+        return best_cpos, best_mlen
 
     @triton.jit
     def _llr_eagle_v2_precheck_kernel(
@@ -766,10 +811,12 @@ if HAS_TRITON:
         bank2_key_ptr,
         bank2_val_ptr,
         fp_drafts_ptr,
+        fp_conf_ptr,
         fp_mask_ptr,
         fp_count_ptr,
         stats_ptr,
         HAS_CORPUS: tl.constexpr,
+        ADAPTIVE: tl.constexpr,
         ENABLE_REGRAFT: tl.constexpr,
         ENABLE_BANK: tl.constexpr,
         TENANT_ISOLATION: tl.constexpr,
@@ -912,6 +959,10 @@ if HAS_TRITON:
             out_valid = k_mask & (k_iota < best_n) & (sfx_draft >= 0) & (sfx_draft < VOCAB_SIZE)
             safe_out = tl.where(out_valid, sfx_draft, last_tok)
             tl.store(fp_drafts_ptr + b * K + k_iota, safe_out, mask=k_mask)
+            if ADAPTIVE:
+                base_c = tl.where(best_len >= MIN_SUFFIX_LEN, 0.95, 0.88).to(tl.float32)
+                c_vec = tl.where(out_valid, base_c, 0.0).to(tl.float32)
+                tl.store(fp_conf_ptr + b * K + k_iota, c_vec, mask=k_mask)
             filled = tl.minimum(best_n, K)
             hit_any = tl.full((), 1, tl.int32)
             tl.atomic_add(stats_ptr + 3, 1)
@@ -921,6 +972,8 @@ if HAS_TRITON:
                     tok = tl.load(spine_toks_ptr + req * K + k)
                     if (tok >= 0) & (tok < VOCAB_SIZE):
                         tl.store(fp_drafts_ptr + b * K + k, tok)
+                        if ADAPTIVE:
+                            tl.store(fp_conf_ptr + b * K + k, tl.full((), 0.82, tl.float32))
                         filled = tl.full((), k + 1, tl.int64)
             hit_any = tl.full((), 1, tl.int32)
             tl.atomic_add(stats_ptr + 4, 1)
@@ -930,6 +983,8 @@ if HAS_TRITON:
                     tok = tl.load(rtail_toks_ptr + req * rt_stride + rt_hit_pos + 1 + k)
                     if (tok >= 0) & (tok < VOCAB_SIZE):
                         tl.store(fp_drafts_ptr + b * K + k, tok)
+                        if ADAPTIVE:
+                            tl.store(fp_conf_ptr + b * K + k, tl.full((), 0.78, tl.float32))
                         filled = tl.full((), k + 1, tl.int64)
             hit_any = tl.full((), 1, tl.int32)
             tl.atomic_add(stats_ptr + 4, 1)
@@ -964,6 +1019,8 @@ if HAS_TRITON:
                         )
                     if nxt >= 0:
                         tl.store(fp_drafts_ptr + b * K + k, nxt)
+                        if ADAPTIVE:
+                            tl.store(fp_conf_ptr + b * K + k, tl.full((), 0.50, tl.float32))
                         c_prev = c_curr
                         c_curr = nxt
                         filled = tl.full((), k + 1, tl.int64)
@@ -973,11 +1030,13 @@ if HAS_TRITON:
             if bank_added > 0:
                 tl.atomic_add(stats_ptr + 7, bank_added)
 
-        # Fill any trailing unfilled slots safely with the last valid token.
+        # Fill any trailing unfilled slots safely with the last valid token (confidence = 0.0).
         fallback_tok = tl.load(fp_drafts_ptr + b * K + tl.maximum(filled - 1, 0))
         for k in tl.static_range(K):
             if k >= filled:
                 tl.store(fp_drafts_ptr + b * K + k, fallback_tok)
+                if ADAPTIVE:
+                    tl.store(fp_conf_ptr + b * K + k, tl.full((), 0.0, tl.float32))
 
         tl.store(fp_mask_ptr + b, tl.full((), 1, tl.int8))
         tl.atomic_add(fp_count_ptr, 1)
@@ -994,8 +1053,14 @@ if HAS_TRITON:
         temperature_ptr,
         drafts_ptr,
         drafts_stride,
+        conf_ptr,
+        conf_stride,
         fp_drafts_ptr,
+        fp_conf_ptr,
         fp_mask_ptr,
+        corpus_ptr,
+        corpus_len,
+        table_ptr,
         rtail_toks_ptr,
         rtail_len_ptr,
         rtail_age_ptr,
@@ -1004,12 +1069,16 @@ if HAS_TRITON:
         bank2_key_ptr,
         bank2_val_ptr,
         stats_ptr,
+        HAS_CORPUS: tl.constexpr,
+        ADAPTIVE: tl.constexpr,
         ENABLE_REGRAFT: tl.constexpr,
         ENABLE_BANK: tl.constexpr,
         TENANT_ISOLATION: tl.constexpr,
         VOCAB_SIZE: tl.constexpr,
         K: tl.constexpr,
         EAGLE_STEPS: tl.constexpr,
+        NUM_BUCKETS: tl.constexpr,
+        SLOTS: tl.constexpr,
         MAX_RTAIL_AGE: tl.constexpr,
         HASH_MUL: tl.constexpr,
         BANK_MASK: tl.constexpr,
@@ -1018,20 +1087,39 @@ if HAS_TRITON:
         TOK_LIMIT: tl.constexpr,
         SCAN_BLOCK: tl.constexpr,
     ):
-        """Post-decode merge & Mid-Chain Suffix/Rolling/Bank extension for [EAGLE_STEPS .. K-1]."""
+        """Post-decode merge, adaptive confidence calibration & Mid-Chain Suffix/Corpus/Bank extension."""
         b = tl.program_id(0).to(tl.int64)
         if tl.load(num_sampled_ptr + b) <= 0:
+            if ADAPTIVE:
+                for k in tl.static_range(K):
+                    tl.store(conf_ptr + b * conf_stride + k, tl.full((), 0.0, tl.float32))
             return
         req = tl.load(idx_mapping_ptr + b).to(tl.int64)
         if tl.load(temperature_ptr + req) > 0.0:
+            if ADAPTIVE:
+                for k in tl.static_range(K):
+                    c_val = tl.maximum(0.45, 0.84 - 0.10 * k) if k < EAGLE_STEPS else 0.0
+                    tl.store(conf_ptr + b * conf_stride + k, tl.full((), c_val, tl.float32))
             return
 
-        # 1. If this request hit Fast-Path in precheck (mixed batch), copy its full K-token draft.
+        # 1. If this request hit Fast-Path in precheck (mixed batch), copy its full K-token draft & conf.
         if tl.load(fp_mask_ptr + b) != 0:
             for k in tl.static_range(K):
                 tok = tl.load(fp_drafts_ptr + b * K + k)
                 tl.store(drafts_ptr + b * drafts_stride + k, tok)
+                if ADAPTIVE:
+                    c_fp = tl.load(fp_conf_ptr + b * K + k)
+                    tl.store(conf_ptr + b * conf_stride + k, c_fp)
             return
+
+        # Populate calibrated EAGLE-3 confidences for [0 .. EAGLE_STEPS - 1].
+        if ADAPTIVE:
+            for k in tl.static_range(K):
+                if k < EAGLE_STEPS:
+                    c_e = tl.maximum(0.45, 0.84 - 0.10 * k)
+                    tl.store(conf_ptr + b * conf_stride + k, tl.full((), c_e, tl.float32))
+                else:
+                    tl.store(conf_ptr + b * conf_stride + k, tl.full((), 0.0, tl.float32))
 
         if EAGLE_STEPS >= K:
             return
@@ -1043,7 +1131,7 @@ if HAS_TRITON:
             gen = tl.load(req_gen_ptr + req).to(tl.int64)
             scope = ((gen & 0x3FF) << 9) | ((req + 1) & 0x1FF)
 
-        # Grab EAGLE-3's last 3 drafted tokens for Mid-Chain Suffix Re-Anchor!
+        # Grab EAGLE-3's last 3 drafted tokens for Mid-Chain Suffix / Corpus Re-Anchor!
         e_m1 = tl.load(drafts_ptr + b * drafts_stride + EAGLE_STEPS - 1).to(tl.int64)
         e_m2 = tl.load(drafts_ptr + b * drafts_stride + EAGLE_STEPS - 2).to(tl.int64) if EAGLE_STEPS >= 2 else tl.load(last_sampled_ptr + req).to(tl.int64)
         e_m3 = tl.load(drafts_ptr + b * drafts_stride + EAGLE_STEPS - 3).to(tl.int64) if EAGLE_STEPS >= 3 else -1
@@ -1051,8 +1139,8 @@ if HAS_TRITON:
         filled = tl.full((), EAGLE_STEPS, tl.int64)
         ext_added = tl.zeros((), tl.int64)
 
-        # 2. Mid-Chain Local Suffix Re-Anchor: find the latest 3-tok (preferred) or 2-tok match
-        #    of EAGLE-3's tail inside the request's token history (up to last 2048 tokens).
+        # 2a. Mid-Chain Local Suffix Re-Anchor: find the latest 3-tok (preferred) or 2-tok match
+        #     of EAGLE-3's tail inside the request's token history (up to last 2048 tokens).
         best_score = tl.zeros((), tl.int64)  # score = (match_len << 24) | next_pos
         scan_start = tl.maximum(seq_len - 2048, 2)
         offsets = tl.arange(0, SCAN_BLOCK).to(tl.int64)
@@ -1072,6 +1160,7 @@ if HAS_TRITON:
         mc_len = best_score >> 24
         mc_pos = best_score & 0xFFFFFF
         if mc_len >= 2:
+            mc_conf = tl.where(mc_len >= 3, 0.86, 0.74).to(tl.float32)
             for k in tl.static_range(K):
                 if k >= EAGLE_STEPS:
                     idx = mc_pos + (k - EAGLE_STEPS)
@@ -1079,10 +1168,44 @@ if HAS_TRITON:
                         tok = tl.load(row + idx).to(tl.int64)
                         if (tok >= 0) & (tok < VOCAB_SIZE):
                             tl.store(drafts_ptr + b * drafts_stride + k, tok)
+                            if ADAPTIVE:
+                                tl.store(conf_ptr + b * conf_stride + k, mc_conf)
                             filled = tl.full((), k + 1, tl.int64)
                             ext_added += 1
 
-        # 3. Mid-Chain Rolling Rejected-Tail Re-Anchor if local suffix didn't fill.
+        # 2b. Mid-Chain Tier-2 Repo / Cross-Request GPU Corpus Re-Anchor!
+        if HAS_CORPUS & (filled == EAGLE_STEPS) & (e_m1 >= 0) & (e_m2 >= 0):
+            c_pos, c_mlen = _corpus_midchain_lookup(
+                e_m1,
+                e_m2,
+                e_m3,
+                table_ptr,
+                corpus_ptr,
+                corpus_len,
+                HASH_MUL,
+                NUM_BUCKETS,
+                SLOTS,
+            )
+            if (c_pos >= 0) & (c_mlen >= 2):
+                cm_conf = tl.where(c_mlen >= 3, 0.86, 0.74).to(tl.float32)
+                c_alive = tl.full((), 1, tl.int32)
+                for k in tl.static_range(K):
+                    if (k >= EAGLE_STEPS) & (c_alive != 0):
+                        cidx = c_pos + (k - EAGLE_STEPS)
+                        if cidx < corpus_len:
+                            ctok = tl.load(corpus_ptr + cidx).to(tl.int64)
+                            if (ctok >= 0) & (ctok < VOCAB_SIZE):
+                                tl.store(drafts_ptr + b * drafts_stride + k, ctok)
+                                if ADAPTIVE:
+                                    tl.store(conf_ptr + b * conf_stride + k, cm_conf)
+                                filled = tl.full((), k + 1, tl.int64)
+                                ext_added += 1
+                            else:
+                                c_alive = tl.zeros((), tl.int32)
+                        else:
+                            c_alive = tl.zeros((), tl.int32)
+
+        # 3. Mid-Chain Rolling Rejected-Tail Re-Anchor if local/corpus suffix didn't fill.
         if ENABLE_REGRAFT & (filled == EAGLE_STEPS):
             rt_len = tl.load(rtail_len_ptr + req).to(tl.int64)
             rt_age = tl.load(rtail_age_ptr + req)
@@ -1102,6 +1225,8 @@ if HAS_TRITON:
                         tok = tl.load(rtail_toks_ptr + req * rt_stride + rt_hit + 1 + (k - EAGLE_STEPS))
                         if (tok >= 0) & (tok < VOCAB_SIZE):
                             tl.store(drafts_ptr + b * drafts_stride + k, tok)
+                            if ADAPTIVE:
+                                tl.store(conf_ptr + b * conf_stride + k, tl.full((), 0.70, tl.float32))
                             filled = tl.full((), k + 1, tl.int64)
                             ext_added += 1
 
@@ -1126,6 +1251,8 @@ if HAS_TRITON:
                         )
                     if nxt >= 0:
                         tl.store(drafts_ptr + b * drafts_stride + k, nxt)
+                        if ADAPTIVE:
+                            tl.store(conf_ptr + b * conf_stride + k, tl.full((), 0.45, tl.float32))
                         c_prev = c_curr
                         c_curr = nxt
                         filled = tl.full((), k + 1, tl.int64)
@@ -1138,11 +1265,13 @@ if HAS_TRITON:
         if ext_added > 0:
             tl.atomic_add(stats_ptr + 9, ext_added)
 
-        # 5. Safe fallback for any trailing slots (never leave stale previous-round tokens!).
+        # 5. Safe fallback for any trailing slots (confidence = 0.0 so adaptive verification trims them!).
         fallback_tok = tl.load(drafts_ptr + b * drafts_stride + tl.maximum(filled - 1, 0))
         for k in tl.static_range(K):
             if k >= filled:
                 tl.store(drafts_ptr + b * drafts_stride + k, fallback_tok)
+                if ADAPTIVE:
+                    tl.store(conf_ptr + b * conf_stride + k, tl.full((), 0.0, tl.float32))
 
 
 # ==============================================================================
@@ -1448,8 +1577,11 @@ class LLRSpeculator(SuffixSpeculator):
         corpus_path = str(
             opts.get("corpus_path", "") or os.environ.get("VLLM_LLR_CORPUS_PATH", "")
         ).strip()
-        if corpus_path and pathlib.Path(corpus_path).is_file():
-            self._preload_repo_corpus(corpus_path)
+        self._preloaded_corpus_path: str = (
+            corpus_path if (corpus_path and pathlib.Path(corpus_path).is_file()) else ""
+        )
+        if self._preloaded_corpus_path:
+            self._preload_repo_corpus(self._preloaded_corpus_path)
 
         _ensure_rejection_sampler_hook()
         _ACTIVE_LLR_SPECULATORS[id(self.req_states)] = weakref.ref(self)
@@ -1518,6 +1650,8 @@ class LLRSpeculator(SuffixSpeculator):
     def reset_state(self) -> None:
         super().reset_state()
         self.llr_state.reset()
+        if self._preloaded_corpus_path:
+            self._preload_repo_corpus(self._preloaded_corpus_path)
 
     def harvest_rejected_logits(
         self,
@@ -1668,6 +1802,12 @@ try:
         ):
             super().__init__(vllm_config, device)
             self.req_states = req_states
+            # LLR's Triton kernels write exact per-slot confidences directly into
+            # `self.draft_token_confidence_probs` (Fast-Path Suffix + EAGLE-3 +
+            # Mid-Chain + 0.0 for unfilled fallback slots), avoiding 2 extra
+            # log-odds Triton passes per EAGLE step.
+            self.use_acceptance_estimator = False
+            self.draft_token_confidence_probs.zero_()
             spec = vllm_config.speculative_config
             assert spec is not None
             opts = dict(getattr(spec, "speculator_options", None) or {})
@@ -1676,6 +1816,16 @@ try:
             self._llr_num_spec_steps = int(spec.num_speculative_tokens)
             self.min_suffix_len = int(opts.get("min_suffix_len", 4))
             self.max_depth = int(opts.get("max_suffix_depth", 24))
+
+            env_fp8 = os.environ.get("VLLM_LLR_QUANTIZE_DRAFT_FP8", "").strip().lower()
+            if env_fp8 in ("0", "false", "no", "off"):
+                want_fp8 = False
+            elif env_fp8 in ("1", "true", "yes", "on"):
+                want_fp8 = True
+            else:
+                want_fp8 = bool(opts.get("quantize_draft_fp8", True))
+            self._llr_quantize_draft_fp8 = want_fp8
+            self._llr_lm_head_fp8 = False
 
             env_es = os.environ.get("VLLM_LLR_EAGLE_STEPS", "").strip()
             default_es = (
@@ -1702,9 +1852,12 @@ try:
                 (self._llr_max_num_reqs, self.n_blocks), dtype=torch.int64, device=device
             )
 
-            # Fast-Path staging buffers (~16 KiB)
+            # Fast-Path staging buffers (~24 KiB)
             self._llr_fp_drafts = torch.zeros(
                 (self._llr_max_num_reqs, self._llr_num_spec_steps), dtype=torch.int64, device=device
+            )
+            self._llr_fp_conf = torch.zeros(
+                (self._llr_max_num_reqs, self._llr_num_spec_steps), dtype=torch.float32, device=device
             )
             self._llr_fp_mask = torch.zeros(self._llr_max_num_reqs, dtype=torch.int8, device=device)
             self._llr_fp_count = torch.zeros(1, dtype=torch.int32, device=device)
@@ -1737,22 +1890,69 @@ try:
             corpus_path = str(
                 opts.get("corpus_path", "") or os.environ.get("VLLM_LLR_CORPUS_PATH", "")
             ).strip()
-            if corpus_path and pathlib.Path(corpus_path).is_file():
-                self._preload_repo_corpus(corpus_path)
+            self._preloaded_corpus_path: str = (
+                corpus_path if (corpus_path and pathlib.Path(corpus_path).is_file()) else ""
+            )
+            if self._preloaded_corpus_path:
+                self._preload_repo_corpus(self._preloaded_corpus_path)
 
             _ensure_rejection_sampler_hook()
             _ACTIVE_LLR_SPECULATORS[id(self.req_states)] = weakref.ref(self)
             logger.info(
-                "Initialized LLREagle3Speculator v2 (K=%d, eagle_steps=%d, min_suffix_len=%d, "
-                "fast_path_skip=%s, bank=%s, corpus=%s, tenant_isolation=%s).",
+                "Initialized LLREagle3Speculator v3 (K=%d, eagle_steps=%d, min_suffix_len=%d, "
+                "fp8_draft=%s, adaptive=%s, fast_path_skip=%s, bank=%s, corpus=%s, tenant_isolation=%s).",
                 self._llr_num_spec_steps,
                 self._llr_eagle_steps,
                 self.min_suffix_len,
+                self._llr_quantize_draft_fp8,
+                self.enable_adaptive_verification,
                 self._llr_enable_fast_path_skip,
                 self.llr_state.enable_bank,
                 self._llr_has_corpus,
                 tenant_isolation,
             )
+
+        def load_model(self, target_model: torch.nn.Module) -> None:
+            super().load_model(target_model)
+            if not self._llr_quantize_draft_fp8 or not torch.cuda.is_available():
+                return
+            try:
+                major, minor = torch.cuda.get_device_capability(self.device)
+                if major * 10 + minor < 89:
+                    return
+                lm_head = getattr(self.model, "lm_head", None)
+                if lm_head is None:
+                    return
+                from vllm.model_executor.layers.linear import UnquantizedLinearMethod
+                from vllm.model_executor.layers.quantization.online.lm_head import (
+                    quantized_lm_head_copy,
+                )
+                from vllm.model_executor.layers.vocab_parallel_embedding import (
+                    ParallelLMHead,
+                    UnquantizedEmbeddingMethod,
+                )
+
+                if (
+                    isinstance(lm_head, ParallelLMHead)
+                    and isinstance(
+                        getattr(lm_head, "quant_method", None),
+                        (UnquantizedEmbeddingMethod, UnquantizedLinearMethod),
+                    )
+                    and getattr(lm_head, "bias", None) is None
+                    and lm_head.weight.dtype in (torch.float16, torch.bfloat16)
+                ):
+                    self.model.lm_head = quantized_lm_head_copy(lm_head, "fp8")
+                    self._llr_lm_head_fp8 = True
+                    logger.info(
+                        "LLREagle3Speculator v3 quantized draft lm_head to SM89 FP8 (%dx%d, 0%% target impact).",
+                        self.model.lm_head.output_size_per_partition,
+                        self.model.lm_head.input_size_per_partition,
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "LLREagle3Speculator v3 skipped draft lm_head FP8 quantization (%s); keeping BF16 lm_head.",
+                    exc,
+                )
 
         def _preload_repo_corpus(self, path: str) -> None:
             from .repo_indexer import RepoCorpusIndexer
@@ -1866,9 +2066,14 @@ try:
             self._llr_corpus_head.zero_()
             self._llr_doc_seq.zero_()
             self._llr_num_docs = 0
+            if self._preloaded_corpus_path:
+                self._preload_repo_corpus(self._preloaded_corpus_path)
 
         def get_llr_stats(self) -> dict[str, int]:
-            return self.llr_state.get_stats()
+            d = self.llr_state.get_stats()
+            d["lm_head_fp8"] = int(self._llr_lm_head_fp8)
+            d["adaptive_verification"] = int(bool(self.enable_adaptive_verification))
+            return d
 
         def _fused_multi_step_decode(
             self,
@@ -1938,7 +2143,7 @@ try:
                     dp_sync_state,
                     seq_lens_cpu_upper_bound,
                     is_profile,
-                    eff_steps,
+                    num_speculative_steps,
                 )
                 return
 
@@ -1952,7 +2157,7 @@ try:
                     dp_sync_state,
                     seq_lens_cpu_upper_bound,
                     is_profile,
-                    eff_steps,
+                    num_speculative_steps,
                 )
                 return
 
@@ -1961,6 +2166,7 @@ try:
             token_ids = self.req_states.all_token_ids.gpu
             total_len = self.req_states.total_len.gpu
             st = self.llr_state
+            adaptive = bool(self.enable_adaptive_verification)
 
             # 1. Local suffix scan + pre-decode Fast-Path check (uses EAGLE-3's
             #    1-pass prefill token `self.draft_tokens[:, 0]` for dual confirmation!).
@@ -2008,10 +2214,12 @@ try:
                 st.bank2_key,
                 st.bank2_val,
                 self._llr_fp_drafts,
+                self._llr_fp_conf,
                 self._llr_fp_mask,
                 self._llr_fp_count,
                 st.stats,
                 HAS_CORPUS=self._llr_has_corpus,
+                ADAPTIVE=adaptive,
                 ENABLE_REGRAFT=st.enable_regraft,
                 ENABLE_BANK=st.enable_bank,
                 TENANT_ISOLATION=st.tenant_isolation,
@@ -2041,6 +2249,10 @@ try:
                 and int(self._llr_fp_count.item()) == num_reqs
             ):
                 self.draft_tokens[:num_reqs, :K].copy_(self._llr_fp_drafts[:num_reqs, :K])
+                if adaptive:
+                    self.draft_token_confidence_probs[:num_reqs, :K].copy_(
+                        self._llr_fp_conf[:num_reqs, :K]
+                    )
                 st.stats[8] += 1
                 return
 
@@ -2060,7 +2272,7 @@ try:
                 )
 
             # 4. Merge Fast-Path rows + extend EAGLE-3 rows [eff_steps .. K-1] via
-            #    Mid-Chain Suffix Re-Anchor, Rolling Tail Re-Anchor & GPU 3-Gram Bank!
+            #    Mid-Chain Suffix / Tier-2 Corpus / Rolling Tail Re-Anchor & GPU 3-Gram Bank!
             _llr_eagle_v2_postmerge_kernel[(num_reqs,)](
                 token_ids,
                 token_ids.stride(0),
@@ -2072,8 +2284,14 @@ try:
                 temperature.view(-1),
                 self.draft_tokens,
                 self.draft_tokens.stride(0),
+                self.draft_token_confidence_probs,
+                self.draft_token_confidence_probs.stride(0),
                 self._llr_fp_drafts,
+                self._llr_fp_conf,
                 self._llr_fp_mask,
+                self._llr_corpus,
+                self._llr_corpus_len,
+                self._llr_table,
                 st.rtail_toks,
                 st.rtail_len,
                 st.rtail_age,
@@ -2082,12 +2300,16 @@ try:
                 st.bank2_key,
                 st.bank2_val,
                 st.stats,
+                HAS_CORPUS=self._llr_has_corpus,
+                ADAPTIVE=adaptive,
                 ENABLE_REGRAFT=st.enable_regraft,
                 ENABLE_BANK=st.enable_bank,
                 TENANT_ISOLATION=st.tenant_isolation,
                 VOCAB_SIZE=st.vocab_size,
                 K=K,
                 EAGLE_STEPS=eff_steps,
+                NUM_BUCKETS=self._llr_num_buckets,
+                SLOTS=_BUCKET_SLOTS,
                 MAX_RTAIL_AGE=_MAX_ROLLING_TAIL_AGE,
                 HASH_MUL=_HASH_MUL,
                 BANK_MASK=_BANK_MASK,

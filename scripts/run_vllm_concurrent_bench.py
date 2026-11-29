@@ -264,6 +264,139 @@ def _build_32_mixed_prompts() -> list[dict[str, str]]:
     return items
 
 
+def _build_workspace_repo_prompts(repo_root: pathlib.Path) -> list[dict[str, str]]:
+    """16 realistic IDE coding-agent prompts over the LLR repository (pre-indexed via llr-index-repo).
+
+    Mixes:
+      - 8 repo_refactor prompts: refactor/extend real classes & methods from `llr/`
+      - 8 repo_schema_edit prompts: update/extend real config/adapter/JSON definitions in `llr/`
+    """
+    def _slice(rel: str, start: int, end: int) -> str:
+        p = repo_root / rel
+        if not p.is_file():
+            return ""
+        lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
+        return "\n".join(lines[max(0, start - 1) : min(len(lines), end)])
+
+    prompts = [
+        (
+            "ws_refactor_0",
+            "repo_refactor",
+            "Refactor `RepoCorpusIndexer.index_file` below to also skip empty 0-byte files and return `False` early. Output only the updated Python method.\n```python\n"
+            + _slice("llr/plugins/repo_indexer.py", 67, 85)
+            + "\n```",
+        ),
+        (
+            "ws_refactor_1",
+            "repo_refactor",
+            "Update `RepoCorpusIndexer.index_directory` below by renaming `scanned` to `total_scanned` and keeping all logic identical. Output only code.\n```python\n"
+            + _slice("llr/plugins/repo_indexer.py", 85, 111)
+            + "\n```",
+        ),
+        (
+            "ws_refactor_2",
+            "repo_refactor",
+            "Update `RepoCorpusIndexer.save` below to include `'version': 2` in the JSON payload and keep all other keys exact. Output only code.\n```python\n"
+            + _slice("llr/plugins/repo_indexer.py", 112, 127)
+            + "\n```",
+        ),
+        (
+            "ws_refactor_3",
+            "repo_refactor",
+            "Update `LLRServingProposer.register_request` below by renaming `pids` to `prompt_tokens` and keeping exact logic. Output only code.\n```python\n"
+            + _slice("llr/serving.py", 106, 137)
+            + "\n```",
+        ),
+        (
+            "ws_refactor_4",
+            "repo_refactor",
+            "Update `LLRServingProposer.should_bypass_neural_draft` below by changing `strong_long` threshold check to log nothing and rename `props` to `candidates`. Output only code.\n```python\n"
+            + _slice("llr/serving.py", 144, 193)
+            + "\n```",
+        ),
+        (
+            "ws_refactor_5",
+            "repo_refactor",
+            "Update `VLLMLLRProposer.filter_draft_batch` below by renaming `need_draft` to `neural_req_ids` and `bypass_ids` to `fastpath_req_ids`. Output only code.\n```python\n"
+            + _slice("llr/serving.py", 367, 378)
+            + "\n```",
+        ),
+        (
+            "ws_refactor_6",
+            "repo_refactor",
+            "Update `SGLangLLRAdapter.prepare_verify_tree` below to also return `'num_nodes': len(batch.token_ids)` in the output dict. Output only code.\n```python\n"
+            + _slice("llr/serving.py", 443, 461)
+            + "\n```",
+        ),
+        (
+            "ws_refactor_7",
+            "repo_refactor",
+            "Update `VLLMSpecDecodeLLRPlugin.prepare_step` below by renaming `neural_trees` to `draft_trees` and keeping exact logic. Output only code.\n```python\n"
+            + _slice("llr/plugins/vllm_plugin.py", 160, 190)
+            + "\n```",
+        ),
+        (
+            "ws_edit_0",
+            "repo_edit",
+            "Update `_LLRGPUState.get_stats` below by adding `'total_fastpath': int(vals[3] + vals[4])` to the returned dict. Output only code.\n```python\n"
+            + _slice("llr/plugins/vllm_llr_kernels.py", 1390, 1410)
+            + "\n```",
+        ),
+        (
+            "ws_edit_1",
+            "repo_edit",
+            "Update `_LLRGPUState.bump_slot_gen` below to also reset `self.spine_anchor[req_index] = -1`. Output only code.\n```python\n"
+            + _slice("llr/plugins/vllm_llr_kernels.py", 1244, 1255)
+            + "\n```",
+        ),
+        (
+            "ws_edit_2",
+            "repo_edit",
+            "Update `LLRProposalBatch` and `_RequestContext` dataclasses below by adding `step_count: int = 0` to `_RequestContext`. Output only code.\n```python\n"
+            + _slice("llr/serving.py", 33, 58)
+            + "\n```",
+        ),
+        (
+            "ws_edit_3",
+            "repo_edit",
+            "Update `DEFAULT_EXTENSIONS` below by adding `'.toml'` (keep if present) and `'.proto'` and `'.zig'`. Output only code.\n```python\n"
+            + _slice("llr/plugins/repo_indexer.py", 21, 36)
+            + "\n```",
+        ),
+        (
+            "ws_edit_4",
+            "repo_edit",
+            "Refactor `RepoCorpusIndexer.load_sequences` and `load_into_corpus` below by adding a `min_len: int = 2` parameter. Output only code.\n```python\n"
+            + _slice("llr/plugins/repo_indexer.py", 136, 155)
+            + "\n```",
+        ),
+        (
+            "ws_edit_5",
+            "repo_edit",
+            "Update `register_vllm_speculative_methods` below by renaming `existing` to `already_registered` and keeping exact behavior. Output only code.\n```python\n"
+            + _slice("llr/plugins/vllm_plugin.py", 110, 145)
+            + "\n```",
+        ),
+        (
+            "ws_edit_6",
+            "repo_edit",
+            "Update `LLRServingProposer.finish_request` and `get_tenant_corpus` below to guard `len(ctx.committed_tokens) >= 12`. Output only code.\n```python\n"
+            + _slice("llr/serving.py", 91, 105)
+            + "\n\n"
+            + _slice("llr/serving.py", 138, 143)
+            + "\n```",
+        ),
+        (
+            "ws_edit_7",
+            "repo_edit",
+            "Update `LLRServingProposer.observe_verification` below by renaming `ctoks` to `committed_ids` and keeping exact logic. Output only code.\n```python\n"
+            + _slice("llr/serving.py", 280, 345)
+            + "\n```",
+        ),
+    ]
+    return [{"id": pid, "domain": dom, "prompt": text} for pid, dom, text in prompts]
+
+
 def _read_vllm_spec_counters() -> dict[str, Any]:
     """Read cumulative vLLM Prometheus spec-decode counters in the current process."""
     out: dict[str, Any] = {
@@ -510,7 +643,7 @@ def _run_engine_benchmark(
             "tau": 1.0, "token_accept_rate": 0.0, "accepted_per_pos": {},
         }
         llr_gpu_stats = None
-        if mode_name in ("llr", "llr_eagle3"):
+        if "llr" in mode_name:
             try:
                 st_list = llm.collective_rpc(_worker_get_llr_stats)
                 if st_list and isinstance(st_list[0], dict):
@@ -614,7 +747,9 @@ def main() -> int:
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--methods", default="ar,ngram,suffix,llr")
     parser.add_argument("--eagle3-model", default="", help="Optional EAGLE-3 draft model for eagle3 vs llr_eagle3")
-    parser.add_argument("--eagle-steps", type=int, default=4, help="Decoupled EAGLE-3 steps inside llr_eagle3 v2")
+    parser.add_argument("--eagle-steps", type=int, default=4, help="Decoupled EAGLE-3 steps inside llr_eagle3")
+    parser.add_argument("--corpus-path", default="", help="Optional pre-indexed repo corpus (.llr.json) for LLR methods")
+    parser.add_argument("--workspace-suite", action="store_true", help="Run 16-prompt workspace/repo-aware coding agent suite (auto-indexes LLR repo into corpus)")
     parser.add_argument("--no-chat-template", action="store_true")
     parser.add_argument("--out", default="results/vllm_concurrent_bench.json")
     args = parser.parse_args()
@@ -635,14 +770,52 @@ def main() -> int:
     batch_sizes = [int(x.strip()) for x in args.batch_sizes.split(",") if x.strip()]
     methods = [m.strip().lower() for m in args.methods.split(",") if m.strip()]
 
-    items = _build_32_mixed_prompts()
+    corpus_path = args.corpus_path.strip()
+    corpus_meta: dict[str, Any] | None = None
+    if args.workspace_suite:
+        items = _build_workspace_repo_prompts(repo_root)
+        if not corpus_path:
+            from transformers import AutoTokenizer
+            from llr.plugins.repo_indexer import RepoCorpusIndexer
+
+            tok = AutoTokenizer.from_pretrained(args.model)
+            tmp_corpus = pathlib.Path("/tmp/llr_workspace_repo_corpus.llr.json")
+            indexer = RepoCorpusIndexer(lambda txt: tok.encode(txt, add_special_tokens=False))
+            stats = indexer.index_directory(repo_root / "llr", max_files=64)
+            indexer.save(tmp_corpus)
+            corpus_path = str(tmp_corpus)
+            corpus_meta = {
+                "corpus_path": corpus_path,
+                "indexed_dir": str(repo_root / "llr"),
+                "files_scanned": stats.files_scanned,
+                "files_indexed": stats.files_indexed,
+                "total_tokens": stats.total_tokens,
+                "elapsed_ms": stats.elapsed_ms,
+            }
+            print(f"[workspace-suite] Pre-indexed LLR repo -> {corpus_meta}", flush=True)
+    else:
+        items = _build_32_mixed_prompts()
     formatted_prompts = _format_prompts(items, args.model, use_chat_template=not args.no_chat_template)
+
+    def _llr_opts(**extra: Any) -> dict[str, Any]:
+        d: dict[str, Any] = dict(extra)
+        if corpus_path:
+            d["corpus_path"] = corpus_path
+        return d
 
     spec_map: dict[str, dict[str, Any] | None] = {
         "ar": None,
         "ngram": {"method": "ngram", "num_speculative_tokens": args.k, "prompt_lookup_max": 5},
         "suffix": {"method": "suffix", "num_speculative_tokens": args.k},
-        "llr": {"method": "llr", "num_speculative_tokens": args.k},
+        "llr": {"method": "llr", "num_speculative_tokens": args.k, "speculator_options": _llr_opts()},
+        "llr_k16": {"method": "llr", "num_speculative_tokens": 16, "speculator_options": _llr_opts()},
+        "llr_k16_av": {
+            "method": "llr",
+            "num_speculative_tokens": 16,
+            "enable_adaptive_verification": True,
+            "speculator_options": _llr_opts(),
+        },
+        "suffix_k16": {"method": "suffix", "num_speculative_tokens": 16},
     }
     if args.eagle3_model:
         spec_map["eagle3"] = {
@@ -660,31 +833,61 @@ def main() -> int:
             "model": args.eagle3_model,
             "num_speculative_tokens": 8,
         }
+        spec_map["eagle3_k8_av"] = {
+            "method": "eagle3",
+            "model": args.eagle3_model,
+            "num_speculative_tokens": 8,
+            "enable_adaptive_verification": True,
+        }
         spec_map["eagle3_k16"] = {
             "method": "eagle3",
             "model": args.eagle3_model,
             "num_speculative_tokens": 16,
         }
+        spec_map["eagle3_k16_av"] = {
+            "method": "eagle3",
+            "model": args.eagle3_model,
+            "num_speculative_tokens": 16,
+            "enable_adaptive_verification": True,
+        }
         spec_map["llr_eagle3"] = {
             "method": "llr_eagle3",
             "model": args.eagle3_model,
             "num_speculative_tokens": args.k,
-            "speculator_options": {"eagle_steps": args.eagle_steps},
+            "speculator_options": _llr_opts(eagle_steps=args.eagle_steps, quantize_draft_fp8=True),
+        }
+        spec_map["llr_eagle3_bf16_k8"] = {
+            "method": "llr_eagle3",
+            "model": args.eagle3_model,
+            "num_speculative_tokens": 8,
+            "speculator_options": _llr_opts(eagle_steps=args.eagle_steps, quantize_draft_fp8=False),
         }
         spec_map["llr_eagle3_k8"] = {
             "method": "llr_eagle3",
             "model": args.eagle3_model,
             "num_speculative_tokens": 8,
-            "speculator_options": {"eagle_steps": args.eagle_steps},
+            "speculator_options": _llr_opts(eagle_steps=args.eagle_steps, quantize_draft_fp8=True),
+        }
+        spec_map["llr_eagle3_k8_av"] = {
+            "method": "llr_eagle3",
+            "model": args.eagle3_model,
+            "num_speculative_tokens": 8,
+            "enable_adaptive_verification": True,
+            "speculator_options": _llr_opts(eagle_steps=args.eagle_steps, quantize_draft_fp8=True),
         }
         spec_map["llr_eagle3_k16"] = {
             "method": "llr_eagle3",
             "model": args.eagle3_model,
             "num_speculative_tokens": 16,
-            "speculator_options": {"eagle_steps": args.eagle_steps},
+            "speculator_options": _llr_opts(eagle_steps=args.eagle_steps, quantize_draft_fp8=True),
         }
-        spec_map["llr_k16"] = {"method": "llr", "num_speculative_tokens": 16}
-        spec_map["suffix_k16"] = {"method": "suffix", "num_speculative_tokens": 16}
+        spec_map["llr_eagle3_k16_av"] = {
+            "method": "llr_eagle3",
+            "model": args.eagle3_model,
+            "num_speculative_tokens": 16,
+            "enable_adaptive_verification": True,
+            "speculator_options": _llr_opts(eagle_steps=args.eagle_steps, quantize_draft_fp8=True),
+        }
 
     results: dict[str, Any] = {}
     tokens_b1: dict[str, list[list[int]]] = {}
@@ -775,6 +978,8 @@ def main() -> int:
             "max_model_len": args.max_model_len,
             "temperature": args.temperature,
             "num_prompts": len(items),
+            "suite": "workspace_repo_16" if args.workspace_suite else "mixed_32_cold",
+            "corpus_meta": corpus_meta,
             "batch_sizes": batch_sizes,
             "chat_template": not args.no_chat_template,
             "enable_prefix_caching": False,
