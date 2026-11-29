@@ -47,21 +47,21 @@ def draw_panel_a_smem(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int])
         t = f"{kb}"
         tb = draw.textbbox((0, 0), t, font=f_l)
         draw.text((px0 - 8 - (tb[2] - tb[0]), yy - 7), t, fill=(90, 102, 120), font=f_l)
-    draw.text((x0 + 8, (py0 + py1) // 2 - 10), "KB", fill=(75, 86, 104), font=f_l)
+    draw.text((x0 + 6, (py0 + py1) // 2 - 10), "KiB", fill=(75, 86, 104), font=f_l)
 
-    # SM120 99 KB (101,376 B) opt-in ceiling line
+    # SM120 99 KiB (101,376 B) opt-in ceiling line
     y_ceil = int(py1 - (py1 - py0) * (99.0 / ymax))
     for xx in range(px0 + 4, px1 - 4, 14):
         draw.line([(xx, y_ceil), (min(xx + 8, px1 - 4), y_ceil)], fill=(185, 28, 28), width=2)
-    ct = "SM120 Opt-In Limit: 99 KB (101,376 B)"
+    ct = "SM120 Opt-In Limit: 99 KiB (101,376 B)"
     draw.text((px0 + 10, y_ceil - 17), ct, fill=(185, 28, 28), font=f_b)
 
     bars = [
-        ("Basalt\nLinear", 19.6, 20.0, 0.0, (100, 116, 139), "39.6 KB\n(ref)"),
-        ("LLR Star\n4-Br (D=1)", 19.6, 20.0, 0.0, (16, 185, 129), "39.6 KB\n(+0 B!)"),
-        ("LLR Nest\n5-Br (D=2)", 19.6, 0.0, 32.0, (37, 99, 235), "51.6 KB\n(2 slots)"),
-        ("Worst 16N\nProp.1 (D=3)", 19.6, 0.0, 48.0, (220, 38, 38), "67.6 KB\n(ALL 16N!)"),
-        ("Naive\n16-Node", 19.6, 0.0, 92.4, (148, 163, 184), "276 KB\nSPILLS HBM!"),
+        ("Basalt\nLinear", 19.625, 20.0, 0.0, (100, 116, 139), "39.6 KiB\n(ref)"),
+        ("LLR Star\n4-Br (D=1)", 19.75, 20.0, 0.0, (16, 185, 129), "39.8 KiB\n(+128 B)"),
+        ("Fused Clust.\n1-Sl (D=1)", 22.0, 20.0, 0.0, (37, 99, 235), "42.0 KiB\n(2 blk/SM)"),
+        ("Worst 16N\nFused (D=3)", 22.0, 0.0, 48.0, (220, 38, 38), "70.0 KiB\n(ALL 16N!)"),
+        ("Naive\n16-Node", 22.0, 0.0, 90.0, (148, 163, 184), "278 KiB\nSPILLS HBM!"),
     ]
     gw = (px1 - px0) / len(bars)
     bw = gw * 0.54
@@ -93,7 +93,7 @@ def draw_panel_a_smem(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int])
             draw.text((int(cx - (lb[2] - lb[0]) / 2), py1 + 8 + li * 15), line, fill=(40, 50, 68), font=f_l)
 
     # Bottom legend
-    leg = [("Core Q/K/V SMEM (19.6 KB)", (71, 85, 105)), ("Union(wab, LIFO Ckpt)", (16, 185, 129)), ("Prop. 1 Bound (<=67.6 KB)", (220, 38, 38))]
+    leg = [("Core Header (19.8-22.0 KiB)", (71, 85, 105)), ("Union(wab, LIFO Ckpt)", (16, 185, 129)), ("Prop. 1 Bound (<=70.0 KiB)", (220, 38, 38))]
     lx = x0 + 26
     ly = y1 - 28
     for txt, col in leg:
@@ -181,7 +181,7 @@ def draw_panel_c_temp(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int])
     f_b = load_font(12, bold=True)
 
     title = "C. Stochastic Temperature Sweep (N=12 Mixed)"
-    sub = "Qwen3-8B BF16 on L4 (top_p=0.9, Fixed Filtration-Exact): +22.5% to +27.2% vs Tree"
+    sub = "Qwen3-8B BF16 on L4 (top_p=0.9, Cross-Round Exact): +24.6% to +28.5% vs Tree"
     draw.text(((x0 + x1 - draw.textbbox((0, 0), title, font=f_t)[2]) // 2, y0 + 12), title, fill=(18, 26, 42), font=f_t)
     draw.text(((x0 + x1 - draw.textbbox((0, 0), sub, font=f_s)[2]) // 2, y0 + 36), sub, fill=(92, 104, 122), font=f_s)
 
@@ -201,11 +201,11 @@ def draw_panel_c_temp(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int])
 
     groups = ["T = 0.0\n(Greedy)", "T = 0.6\n(top_p=0.9)", "T = 0.8\n(top_p=0.9)", "T = 1.0\n(top_p=0.9)"]
     series = [
-        ("AR Baseline", (148, 163, 184), [15.81, 15.81, 15.81, 15.81]),
-        ("Vanilla E3-Tree", (37, 99, 235), [42.36, 36.31, 36.29, 36.81]),
-        ("LLR Full (Fixed)", (220, 38, 38), [52.54, 44.48, 46.15, 46.51]),
+        ("AR Baseline", (148, 163, 184), [15.82, 15.82, 15.82, 15.82]),
+        ("Vanilla E3-Tree", (37, 99, 235), [41.74, 36.87, 36.49, 37.95]),
+        ("LLR Full (Exact)", (220, 38, 38), [54.57, 45.93, 46.90, 47.36]),
     ]
-    badges = ["+24.0% (3.32x)", "+22.5% (2.81x)", "+27.2% (2.92x)", "+26.4% (2.94x)"]
+    badges = ["+30.8% (3.45x)", "+24.6% (2.90x)", "+28.5% (2.96x)", "+24.8% (2.99x)"]
 
     gw = (px1 - px0) / len(groups)
     bar_area = gw * 0.74

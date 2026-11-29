@@ -176,8 +176,8 @@ def main() -> None:
 
     f_main = load_font(29, bold=True)
     f_sub = load_font(15)
-    main_title = "LLR: Lossless Logit Regrafting — 6-Scale Real-GPU Benchmark Suite (7B to 125B, 100% Lossless)"
-    sub_title = "NVIDIA L4 24GB (7B/8B BF16, Rowwise FP8, Fused W4A16 v2)  |  Blackwell G4 96GB (Qwen3-32B + Basalt C++20/SM120-CUDA)"
+    main_title = "LLR: Lossless Logit Regrafting — Real-GPU Benchmark Suite (7B to 32B Transformers & 27B Dense Hybrid)"
+    sub_title = "NVIDIA L4 24GB (7B/8B BF16, Rowwise FP8, Fused W4A16 v2)  |  Blackwell G4 96GB (Qwen3-32B + Basalt 27B SM120 Tree)"
     mw = draw.textbbox((0, 0), main_title, font=f_main)[2]
     draw.text(((W - mw) // 2, 16), main_title, fill=(15, 23, 42), font=f_main)
     sw = draw.textbbox((0, 0), sub_title, font=f_sub)[2]

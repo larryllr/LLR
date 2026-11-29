@@ -838,3 +838,20 @@ def test_corpus_suffix_index_and_multi_hypothesis_graft_v5() -> None:
 
 
 
+
+
+def test_greedy_exact_tie_matches_ar_argmax() -> None:
+    """Exact logit ties (FP32 and BF16) must match StandardARDecoder's torch.argmax tie rule."""
+    for dtype in (torch.float32, torch.bfloat16):
+        logits = torch.zeros(64, dtype=dtype)
+        logits[1] = logits[2] = 2
+        target = CallableModelBackend(64, lambda _prefix, lg=logits: lg, dtype=dtype)
+        ar = StandardARDecoder(target).generate([0], max_new_tokens=5)
+        assert ar.generated_ids == [1, 1, 1, 1, 1]
+        for bank in (True, False):
+            cfg = LLRConfig.zero_draft()
+            cfg.enable_target_bank = bank
+            res = LLREngine(target, None, config=cfg).generate([0], max_new_tokens=5)
+            assert res.generated_ids == ar.generated_ids, (
+                f"Greedy tie mismatch ({dtype}, bank={bank}): {res.generated_ids} != {ar.generated_ids}"
+            )

@@ -61,6 +61,7 @@ class _BucketGraph:
     tril_b: torch.Tensor
     out_aux: torch.Tensor | None = None
     out_top4: torch.Tensor | None = None
+    out_argmax: torch.Tensor | None = None
     tok_cpu: torch.Tensor | None = None
     pos2d_cpu: torch.Tensor | None = None
 
@@ -137,6 +138,7 @@ class HFModelBackend:
         # Multi-token bucketed CUDA Graphs (shared for tree verify, batched catchup & parallel beam)
         self._bucket_graphs: dict[int, _BucketGraph] = {}
         self.last_tree_top_ids: torch.Tensor | None = None
+        self.last_tree_argmax: torch.Tensor | None = None
 
         # Optional EAGLE-3 3-layer auxiliary hidden-state capture hooks (zero overhead when off)
         self._aux_hooks_active: bool = False
@@ -348,6 +350,11 @@ class HFModelBackend:
             if self.use_tree_cuda_graph and k_top > 0
             else None
         )
+        out_argmax = (
+            torch.empty((b,), dtype=torch.long, device=self.device)
+            if self.use_tree_cuda_graph and k_top > 0
+            else None
+        )
         out_aux = (
             torch.empty((b, 3 * self.hidden_size), dtype=self.dtype, device=self.device)
             if self._aux_hooks_active and self.hidden_size > 0
@@ -367,6 +374,8 @@ class HFModelBackend:
             out_logits.copy_(logits_b)
             if out_top4 is not None:
                 out_top4.copy_(torch.topk(logits_b, k=k_top, dim=-1).indices)
+            if out_argmax is not None:
+                out_argmax.copy_(logits_b.argmax(dim=-1))
             if out_aux is not None:
                 out_aux.copy_(torch.cat([self._aux_slots[0], self._aux_slots[1], self._aux_slots[2]], dim=-1)[0])  # type: ignore[list-item]
 
@@ -404,6 +413,7 @@ class HFModelBackend:
             tril_b=tril_b,
             out_aux=out_aux,
             out_top4=out_top4,
+            out_argmax=out_argmax,
             tok_cpu=torch.zeros(b, dtype=torch.long, pin_memory=True),
             pos2d_cpu=torch.zeros(b, dtype=torch.long, pin_memory=True),
         )
@@ -712,6 +722,7 @@ class HFModelBackend:
     def forward_tree(self, tree: DraftTree, cache: Any, kv_len: int) -> torch.Tensor:
         n = len(tree)
         self.last_tree_top_ids = None
+        self.last_tree_argmax = None
         if isinstance(cache, StaticKVCache):
             bg = self._select_bucket(n, kv_len, cache.max_cache_len)
             if bg is not None:
@@ -758,6 +769,8 @@ class HFModelBackend:
                 cache.seq_len = kv_len + b
                 if bg.out_top4 is not None:
                     self.last_tree_top_ids = bg.out_top4[:n]
+                if bg.out_argmax is not None:
+                    self.last_tree_argmax = bg.out_argmax[:n]
                 if self._aux_hooks_active and bg.out_aux is not None:
                     self.last_aux_hidden = bg.out_aux[:n]
                 return bg.out_logits[:n]
@@ -1484,7 +1497,7 @@ class LLREngine:
             else:
                 # Stochastic (T>0): strictly causal! Pre-allocate k_caps BEFORE sampling and
                 # never sort or drop children based on realized sampled probabilities.
-                rem_slots = max_nodes - len(tree)
+                rem_slots = max_nodes - tree.virtual_nodes
                 k_caps: list[int] = []
                 for _ in frontier:
                     alloc = min(k_child, max(0, rem_slots))
@@ -1769,7 +1782,7 @@ class LLREngine:
                         if tree.nodes[c_idx].depth < max_depth:
                             unexpanded.append((c_prob, c_idx))
             else:
-                rem_slots = max_nodes - len(tree)
+                rem_slots = max_nodes - tree.virtual_nodes
                 k_caps: list[int] = []
                 for _ in frontier:
                     alloc = min(k_child, max(0, rem_slots))
@@ -2145,6 +2158,7 @@ class LLREngine:
             precomputed_top_ids: list[list[int]] | None = None
             n_tree = len(tree)
             cg_top = getattr(self.target, "last_tree_top_ids", None)
+            cg_argmax = getattr(self.target, "last_tree_argmax", None)
             if target_bank is not None:
                 k_bank = min(target_bank.top_k, int(target_logits.shape[-1]))
                 if cg_top is not None and cg_top.shape[0] >= n_tree and cg_top.shape[1] >= k_bank:
@@ -2153,11 +2167,11 @@ class LLREngine:
                     precomputed_top_ids = torch.topk(
                         target_logits[:n_tree], k=k_bank, dim=-1
                     ).indices.tolist()
-                if sampling.is_greedy:
-                    precomputed_argmax = [int(row[0]) for row in precomputed_top_ids]
-            elif sampling.is_greedy:
-                if cg_top is not None and cg_top.shape[0] >= n_tree:
-                    precomputed_argmax = cg_top[:n_tree, 0].tolist()
+            if sampling.is_greedy:
+                # Always match StandardARDecoder's exact torch.argmax tie-breaking rule
+                # (smallest token index on equal logits) rather than unstable topk[:, 0].
+                if cg_argmax is not None and cg_argmax.shape[0] >= n_tree:
+                    precomputed_argmax = cg_argmax[:n_tree].tolist()
                 else:
                     precomputed_argmax = target_logits[:n_tree].argmax(dim=-1).tolist()
 

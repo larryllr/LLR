@@ -128,6 +128,69 @@ def run_counterexamples(n_trials: int = 10_000, seed: int = 20261129) -> dict[st
             "p_value": round(float(pval), 4),
         }
     out["counterexample_2_budget16_suffix_full"] = ce2
+
+    # Counterexample 3: End-to-end 3-round cross-turn LLREngine.generate vs StandardARDecoder
+    from llr import CallableModelBackend, CorpusSuffixIndex, LLREngine, StandardARDecoder
+
+    a, b, c, d = range(4)
+    only_b = torch.tensor([0.0, 1.0, 0.0, 0.0]).log()
+    only_c = torch.tensor([0.0, 0.0, 1.0, 0.0]).log()
+    only_d = torch.tensor([0.0, 0.0, 0.0, 1.0]).log()
+    uniform_ab = torch.tensor([0.5, 0.5, 0.0, 0.0]).log()
+    uniform_abc = torch.tensor([1.0, 1.0, 1.0, 0.0]).log()
+    lookup = {
+        (a, a): only_d,
+        (a, a, d): only_b,
+        (a, a, d, a): uniform_ab,
+        (a, a, d, b): only_c,
+        (a, a, d, b, a): uniform_ab,
+        (a, a, d, b, b): only_b,
+        (a, a, d, b, c): uniform_abc,
+    }
+    ce3: dict[str, object] = {}
+    for mode_name, finite_logits in (("unfiltered", False), ("finite_top_p_099", True)):
+        def target_logits_fn(prefix: list[int], _fin: bool = finite_logits) -> torch.Tensor:
+            lg = lookup.get(tuple(prefix), only_b)
+            return lg.clamp_min(-20.0) if _fin else lg
+
+        target_be = CallableModelBackend(vocab_size=4, logits_fn=target_logits_fn)
+        cfg_zd = LLRConfig.zero_draft(
+            temperature=1.0, max_tree_nodes=16, top_p=0.99 if finite_logits else 1.0
+        )
+        corpus = CorpusSuffixIndex()
+        corpus.add_sequence([a, a, d, a])
+        llr_eng = LLREngine(target_be, draft=None, config=cfg_zd, mode="llr")
+        ar_dec = StandardARDecoder(target_be)
+        c_llr = np.zeros(4, dtype=np.int64)
+        c_ar = np.zeros(4, dtype=np.int64)
+        graft_attempts_tot = 0
+        sub_salv_tot = 0
+        ins_salv_tot = 0
+        for run in range(n_trials):
+            r_l = llr_eng.generate([a, a], max_new_tokens=5, sampling=cfg_zd.sampling, seed=seed + run, corpus_index=corpus)
+            assert r_l.generated_ids[:3] == [d, b, c]
+            c_llr[r_l.generated_ids[3]] += 1
+            graft_attempts_tot += r_l.telemetry.graft_attempts
+            sub_salv_tot += r_l.telemetry.salvaged_by_lineage.get("sub", 0)
+            ins_salv_tot += r_l.telemetry.salvaged_by_lineage.get("ins", 0)
+            r_a = ar_dec.generate([a, a], max_new_tokens=5, sampling=cfg_zd.sampling, seed=seed + run)
+            c_ar[r_a.generated_ids[3]] += 1
+        exp3 = np.array([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0], dtype=np.float64) * float(n_trials)
+        stat_l, p_l = chisquare(c_llr[:3], exp3)
+        stat_a, p_a = chisquare(c_ar[:3], exp3)
+        ce3[mode_name] = {
+            "llr_observed": [int(x) for x in c_llr.tolist()],
+            "ar_observed": [int(x) for x in c_ar.tolist()],
+            "expected": [round(float(x), 1) for x in exp3.tolist()] + [0.0],
+            "llr_chi2": round(float(stat_l), 4),
+            "llr_p_value": round(float(p_l), 4),
+            "ar_chi2": round(float(stat_a), 4),
+            "ar_p_value": round(float(p_a), 4),
+            "graft_attempts": graft_attempts_tot,
+            "sub_accepted": sub_salv_tot,
+            "ins_accepted": ins_salv_tot,
+        }
+    out["counterexample_3_multiround_end_to_end"] = ce3
     return out
 
 
@@ -135,7 +198,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--trials", type=int, default=5000)
     ap.add_argument("--seed", type=int, default=20261129)
-    ap.add_argument("--max-nodes", type=int, default=6)
+    ap.add_argument("--max-nodes", type=int, default=10)
     ap.add_argument("--out", type=str, default=str(ROOT / "outputs_l4_paper" / "appendix_chi2_repro.json"))
     args = ap.parse_args()
 

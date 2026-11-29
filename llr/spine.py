@@ -11,7 +11,6 @@ from .sampling import (
     compute_fast_entropy,
     logits_to_probs,
     sample_from_probs,
-    sequential_rejection_step,
 )
 from .tree import DraftTree, Lineage
 
@@ -204,41 +203,24 @@ class CounterfactualSpineExtractor:
                     cf_probs = logits_to_probs(logits, sampling)
                     if probs_cache is not None:
                         probs_cache[curr_idx] = cf_probs
-                p_res = cf_probs
-                matched_child: int | None = None
-                next_lineage: Lineage = active_lineage
-
-                if active_lineage in ("draft", "suffix", "bank"):
-                    allowed = {"suffix", "bank", "draft"}
-                else:
-                    allowed = {"suffix", "bank", active_lineage, "draft"}
-                for prop in tree.nodes[curr_idx].proposals:
-                    if prop.lineage not in allowed:
-                        continue
-                    cand_tok = tree.nodes[prop.child_idx].token_id
-                    accepted, p_res = sequential_rejection_step(
-                        p_res, cand_tok, prop.q_probs, generator=generator
-                    )
-                    if accepted:
-                        matched_child = prop.child_idx
-                        next_lineage = prop.lineage
-                        steps.append(
-                            CounterfactualStep(
-                                token_id=cand_tok,
-                                q_probs=cf_probs,
-                                entropy=entropy,
-                                matched_draft=True,
-                            )
-                        )
-                        matched_len += 1
-                        break
-
+                # Fresh independent Target-First draw w* ~ cf_probs conditioned on ALL prior
+                # history H_{t+1}: guarantees P(w_j = x | H_{t+1}, w_{<j}) == p_{cf,j}(x)
+                # identically across arbitrary multi-round reuse, token collisions, and
+                # overlapping INS/SUB/DEL branches (zero stale-proposal conditioning leak).
+                w_star = sample_from_probs(cf_probs, generator=generator)
+                matched_child = tree.nodes[curr_idx].children_by_token.get(w_star)
                 if matched_child is not None:
+                    steps.append(
+                        CounterfactualStep(
+                            token_id=w_star,
+                            q_probs=cf_probs,
+                            entropy=entropy,
+                            matched_draft=True,
+                        )
+                    )
+                    matched_len += 1
                     curr_idx = matched_child
-                    active_lineage = next_lineage
                 else:
-                    # Free exact sample w* ~ p_res (overall exact draw from cf_probs)
-                    w_star = sample_from_probs(p_res, generator=generator)
                     steps.append(
                         CounterfactualStep(
                             token_id=w_star,

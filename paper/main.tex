@@ -28,7 +28,7 @@
 \maketitle
 
 \begin{abstract}
-Autoregressive LLM decoding at low batch sizes is strictly memory-bandwidth bound. Speculative tree decoding amortizes weight reads across a candidate tree verified in one target pass, yet existing frameworks discard target logits along rejected branches, incur heavy attention and unfused operator overhead on PyTorch serving stacks, and struggle to branch recurrent states in hybrid linear-attention models. We present \textbf{LLR (Lossless Logit Regrafting)}, a zero-retraining, mathematically lossless speculative decoding framework that stacks orthogonally on neural drafters (1-layer EAGLE-3 heads or standalone draft models) as well as zero-draft model-free decoding (0\,GB extra VRAM), spanning Transformers (7B--32B) and Blackwell SM120 hybrid Gated-DeltaNet+MoE models (27B--125B). LLR combines: (1)~a \emph{filtration-invariant multi-source tree verifier} with Phase-1 deterministic overlay and unconditional virtual-slot reservation that proves exact distribution preservation under saturated tree budgets for both $T{=}0$ and $T{>}0$; (2)~free \emph{rejected-logit recycling} via three-way counterfactual spine regrafting (\textsc{Sub}/\textsc{Ins}/\textsc{Del}) and an online 3-gram target transition bank merged with a two-tier persistent \texttt{CorpusSuffixIndex} and dual-confirmed zero-draft fast paths; (3)~zero-model-edit \emph{Triton Dynamic-KV GQA Tree Attention} ($1.57\times$ faster than Static-KV SDPA at $L{=}512$; $1.52\times$ faster than Dynamic-KV SDPA and $1.36\times$ faster than Static-KV SDPA at $L{=}8192$) plus roofline operator fusion and zero-dependency Split-K W4A16/FP8 quantization; and (4)~an end-to-end \emph{Blackwell SM120 CUDA Fork-Join Gated-DeltaNet tree verifier} inside Basalt with a provable Heavy-Child-Last DFS LIFO shared-memory bound ($D_{\text{fork}} \le \lfloor \log_2 L \rfloor \le 3 \implies \le 69.2\,\text{KB} < 99\,\text{KB}$ for every 16-node tree). Under matched BF16 precision on NVIDIA L4 (\texttt{Qwen3-8B}), LLR achieves \textbf{+43.9\% to +49.0\%} over same-kernel EAGLE-3 Tree on Code-Edit ($60.21\text{--}62.37\,\text{tok/s}$, $4.18\text{--}4.33\times$ vs.\ AR), sustains \textbf{+22.5\% to +27.2\%} gains across fixed filtration-exact stochastic sampling ($T \in [0.6, 1.0]$), and delivers a \textbf{+12.03\%} (95\% CI $[+9.86\%, +14.17\%]$) pure regrafting boost in zero-draft mode. Stacked with roofline fusion and W4A16 quantization, \textbf{LLR Ultra} reaches \textbf{112.33\,tok/s} ($7.80\times$ vs.\ BF16 AR, $2.45\times$ vs.\ same-precision AR, $1.46\times$ vs.\ same-precision Tree; 5.73\,GiB) on L4 8B and \textbf{127.98\,tok/s} ($6.34\times$ vs.\ BF16 AR, $2.16\times$ vs.\ same-precision AR, $1.22\times$ vs.\ same-precision Tree; 20.07\,GiB) on Blackwell G4 32B. On Blackwell G4 \texttt{Qwen3.8-27B NVFP4} serving inside Basalt, our SM120 multi-branch tree verifier accelerates upstream 1D chains from $436.71$ to \textbf{447.64\,tok/s} (+2.50\% ABBA) and \textbf{453.17\,tok/s} (+3.77\% Wide, $5.34\times$ vs.\ AR, +10.69\% Code-Edit).
+When does target computation already paid on rejected speculative branches reduce subsequent forward passes and wall-clock latency without retraining? We answer this question with \textbf{LLR (Lossless Logit Regrafting)}, which recycles rejected target logits via three-way counterfactual spine regrafting (\textsc{Sub}/\textsc{Ins}/\textsc{Del}) and an online 3-gram target bank, merged with a persistent two-tier suffix index under a multi-round filtration-exact verifier (fresh Target-First extraction for $T{>}0$ and exact \texttt{torch.argmax} tie-rule parity for $T{=}0$; Theorem~\ref{thm:lossless}). Controlled same-kernel evaluations on NVIDIA L4 (\texttt{Qwen3-8B}, \texttt{Llama-3.1-8B}, BF16) establish a clear three-regime law: (1)~in zero-draft mode (0\,GB extra VRAM), 3-way regrafting accelerates \textbf{56/56} prompts across both families (\textbf{+12.0\%} Qwen3; \textbf{+14.7\%} Llama-3.1, \textbf{+15.9\%} on low-repeat tasks); (2)~on 1D MTP/chain speculation inside a fixed $B{=}16$ bucket with zero suffix lookup, pure regrafting adds \textbf{+4.1\%} and regrafting + 3-gram bank adds \textbf{+12.8\%} (31/32, \textbf{+9.5\%} low-repeat), scaling to \textbf{+39.1\%} (1D+LLR) and \textbf{+53.3\%} (Full Tree, 32/32); and (3)~with wide $B{=}48$ EAGLE-3 trees, the 3-gram bank adds \textbf{+4.0\%} over an in-engine Suffix-only baseline while full LLR hits \textbf{62.37\,tok/s} ($3.97\times$ same-run AR, \textbf{+49.0\%} vs.\ Tree) on Code-Edit and sustains \textbf{+24.6\%--28.5\%} across cross-round-exact $T \in [0.6, 1.0]$. Co-designed with Triton Dynamic-KV GQA, Split-K W4A16 quantization (lossless w.r.t.\ each target's precision; up to 112.3\,tok/s on L4 8B and 128.0\,tok/s on G4 32B), and an SM120 LIFO Gated-DeltaNet tree kernel ($\le 71.7\,\text{KiB} < 99\,\text{KiB}$) inside Basalt on dense hybrid \texttt{Qwen3.8-27B} NVFP4 (\textbf{+2.50\%} ABBA, 10/11 exact; 11/11 at $T{\le}8$; \textbf{+3.77\%} Wide, +10.7\% Code-Edit), LLR maps exactly where zero-retraining rejected-branch recycling pays off.
 \end{abstract}
 
 \section{Introduction}
@@ -38,10 +38,10 @@ Yet three major inefficiencies remain under-exploited in practice:
 \begin{enumerate}
   \item \textbf{Discarded counterfactual target computation.} Whenever verification accepts $a < N$ tokens and rejects child $v$ in favor of bonus token $y^*$, the target model has \emph{already} computed exact full-vocabulary logits at every descendant of $v$. Existing tree verifiers discard these logits, even though local substitutions, insertions, and deletions frequently leave downstream continuations and local $n$-gram transitions intact.
   \item \textbf{Memory-bandwidth \& kernel overhead in PyTorch/HuggingFace stacks.} Default SDPA with 4D boolean tree masks falls back to unfused math attention whose latency escalates steeply with sequence length ($83.2 \to 137.9\,\text{ms}$ from 512 to 8K context on L4); HF's \texttt{repeat\_kv} copies KV tensors $G\times$; Python-level RMSNorm and separate \texttt{q/k/v\_proj} and \texttt{gate\_proj}/\texttt{up\_proj} projections launch hundreds of extra kernels; and BF16 target weights cap raw verification latency at $75\text{--}86\,\text{ms/pass}$ on L4 and $\approx 50\,\text{ms/pass}$ on 32B Blackwell G4.
-  \item \textbf{Architectural boundary on hybrid linear-attention models.} Frontier hybrid models such as \texttt{Qwen3.8-27B/125B} combine 3:1 Gated-DeltaNet recurrent layers with sparse attention and MoE. Because recurrent states update sequentially ($S_t = \alpha_t S_{t-1} + \beta_t (v_t - S_{t-1} k_t) k_t^\top$), native engines such as Basalt verify only single linear chains unless recurrent state branching is supported inside the GPU kernel without spilling state checkpoints to HBM.
+  \item \textbf{Architectural boundary on hybrid linear-attention models.} Frontier hybrid models combine 3:1 Gated-DeltaNet recurrent layers with full attention---both in dense form (\texttt{Qwen3.8-27B}, used in our controlled SM120 serving evaluation) and MoE form (\texttt{Qwen3.8-Flash-Next 125B}). Because recurrent states update sequentially ($S_t = \alpha_t S_{t-1} + \beta_t (v_t - S_{t-1} k_t) k_t^\top$), native engines such as Basalt verify only single linear chains unless recurrent state branching is supported inside the GPU kernel without spilling state checkpoints to HBM.
 \end{enumerate}
 
-We address all three fronts in \textbf{LLR (Lossless Logit Regrafting)} (Figure~\ref{fig:arch}), backed by 39 automated unit and statistical tests (including saturated-budget stochastic counterexamples, a Target-First reference verifier, a reproducible 30,000-trial 6-regime $\chi^2$ audit, and 20,001-tree Proposition~\ref{prop:lifo} verification), 4 end-to-end Basalt SM120 C++20/CUDA \texttt{ctest} suites, and paired benchmarks across NVIDIA L4 (SM89) and NVIDIA RTX PRO 6000 Blackwell G4 (SM120).
+We address all three fronts in \textbf{LLR (Lossless Logit Regrafting)} (Figure~\ref{fig:arch}), backed by 41 automated unit and statistical tests (including three stochastic counterexamples covering saturated budgets and multi-round \textsc{Ins}/\textsc{Sub} collisions, greedy exact-tie \texttt{argmax} parity across FP32/BF16, Target-First reference verifier parity, a reproducible 30,000-trial 6-regime $\chi^2$ audit where all six proposal lineages enter and get accepted, and 20,001-tree Proposition~\ref{prop:lifo} verification), 4 end-to-end Basalt SM120 C++20/CUDA \texttt{ctest} suites, and paired benchmarks across NVIDIA L4 (SM89) and NVIDIA RTX PRO 6000 Blackwell G4 (SM120).
 
 \begin{figure}[t]
 \centering
@@ -55,7 +55,7 @@ We address all three fronts in \textbf{LLR (Lossless Logit Regrafting)} (Figure~
 \subsection{Counterfactual Spine Salvage, 3-Gram Target Bank \& Preset Definitions}
 At verification step $t$, the target model evaluates a topological trie $\mathcal{T}_t$ of size $|\mathcal{T}_t| \le B$, yielding exact target distributions $p(\cdot \mid x_{\le L}, \text{path}(u))$ for every node $u \in \mathcal{T}_t$. When verification accepts prefix path $u_0 \to \dots \to u_k$ and rejects child $v$ in favor of bonus token $y^*$, LLR extracts at negligible CPU cost:
 \begin{enumerate}
-  \item \textbf{Primary \& Secondary Counterfactual Spines} $\mathcal{S}^{(1)}, \mathcal{S}^{(2)}$ by tracing target-greedy (or exact counterfactual $p_{\text{cf},j}$-sampled for $T>0$) continuations down rejected sibling subtrees;
+  \item \textbf{Primary \& Secondary Counterfactual Spines} $\mathcal{S}^{(1)}, \mathcal{S}^{(2)}$ by tracing exact \texttt{torch.argmax} continuations at $T{=}0$, or \emph{fresh, independent Target-First draws} $w_j \sim p_{\text{cf},j}$ along rejected sibling subtrees at $T{>}0$ (never reusing previously exposed child tokens or rejection outcomes from round $t$);
   \item \textbf{Online 3/2/1-Gram Target Transition Bank} (\texttt{TargetTransitionBank}) populated from top-$k$ predictions of \emph{all} verified and rejected tree nodes (zero extra forward passes).
 \end{enumerate}
 Conditioned on $y^*$, LLR aligns $\mathcal{S}^{(1)}$ (and $\mathcal{S}^{(2)}$ at $T{=}0$) via three zero-GPU-cost edit hypotheses---\textbf{Substitution} (\textsc{Sub}: re-rooting spine suffix under $y^*$), \textbf{Insertion} (\textsc{Ins}: shifting spine alignment by one token via $0 \to v \to \mathcal{S}$), and \textbf{Deletion} (\textsc{Del}: advancing past a spurious draft token when $w_1 = y^*$)---and prefix-merges them with the neural draft beam, two-tier suffix continuations, and 3-gram bank rollouts into $\mathcal{T}_{t+1}$ (Algorithm~\ref{alg:llr}).
@@ -94,23 +94,24 @@ Throughout the paper and codebase (\texttt{llr/config.py}), we use three explici
 \subsection{Two-Tier Persistent \texttt{CorpusSuffixIndex} \& Zero-Draft Fast-Path}
 LLR pairs a per-request Tier-1 prompt/history suffix index with a persistent Tier-2 \texttt{CorpusSuffixIndex} shared across turns, workspace files, and RAG chunks (accelerated to $7.05\,\mu\text{s/query}$ via a zero-dependency C++17 \texttt{ctypes} module). When a suffix match is either sufficiently long ($\ell \ge 5$) or \emph{dual-confirmed} by the 3-gram Target Bank ($\ell \ge 3$ and top-1 agreement), LLR triggers a \textbf{Zero-Draft Fast-Path} that skips neural draft execution completely while preserving full target verification.
 
-\subsection{Filtration-Invariant Exact Distribution Preservation}
-A subtle failure mode in budgeted multi-source speculative trees arises when tree capacity $B_{\max}$ saturates: if admitting a stochastic proposal $X_m \sim q_m$ (or admitting a deterministic sibling placed behind $X_m$) depends on whether $X_m$ collided with an existing token or on a downstream draw $X_{k>m}$, then the effective distribution of $X_m$ conditional on surviving the budget deviates from $q_m$, biasing sequential residual rejection sampling. We eliminate this failure mode completely via three structural invariants enforced in \texttt{DraftTree.add\_child} and \texttt{ThreeWayGraftTrie.build}:
+\subsection{Filtration-Invariant Exact Distribution Preservation \& Greedy Tie-Rule Unification}
+Two subtle correctness pitfalls arise in multi-source, multi-round speculative trees: (1)~\emph{intra-round budget selection bias}, where admitting a stochastic proposal $X_m \sim q_m$ depends on whether $X_m$ collided with an existing token or on a downstream draw $X_{k>m}$; and (2)~\emph{cross-round proposal reuse bias}, where extracting a counterfactual spine at $T{>}0$ via rejection sampling against a child token from $\mathcal{T}_t$ re-emits an already-exposed random draw under its original unconditioned proposal distribution (for instance, when an \textsc{Ins} and \textsc{Sub} edge collide on the same token across rounds). Separately, in greedy mode ($T{=}0$), deriving verified argmax tokens from \texttt{torch.topk(..., k=4).indices[:, 0]} can break exact ties differently from \texttt{StandardARDecoder}'s smallest-index \texttt{torch.argmax}. We eliminate all three failure modes structurally in \texttt{DraftTree.add\_child}, \texttt{ThreeWayGraftTrie.build}, \texttt{CounterfactualSpineExtractor}, and \texttt{HFModelBackend} (which always captures exact \texttt{logits.argmax(dim=-1)} inside its CUDA Graphs):
 
-\begin{theorem}[Filtration-Invariant Mathematical Losslessness of LLR]
+\begin{theorem}[Multi-Round Filtration-Invariant Losslessness of LLR]
 \label{thm:lossless}
-Let $\mathcal{H}_t$ be the committed prefix history and prior target outputs before step $t$, and let $\mathcal{T}_t$ be constructed at $T > 0$ under:
+Let $\mathcal{H}_t$ be the complete history of committed prefix tokens, prior tree realizations, and target logit evaluations before step $t$. At $T{=}0$, unifying greedy verification on exact \texttt{torch.argmax} (smallest-index tie-break) yields exact token-for-token equivalence to autoregressive decoding given identical logits. At $T > 0$, let $\mathcal{T}_t$ be constructed under four structural invariants:
 (i)~\textbf{Phase-1 Deterministic Overlay} (all $\mathcal{H}_t$-measurable point-mass proposals \texttt{suffix}, \texttt{bank}, and \textsc{Ins} root $0 \to v$ are inserted before inspecting any stochastic draw);
-(ii)~\textbf{Unconditional Virtual-Slot Reservation} (every stochastic proposal with $q_m \neq \delta$ checks $\texttt{virtual\_nodes} < B_{\max}$ before inspecting its realized token ID and increments $\texttt{virtual\_nodes}$ by $1$ unconditionally, even on token collision); and
-(iii)~\textbf{Filtration-Aligned Phase-2 Ordering} (regular draft tree inserted in strict BFS order, independent of the counterfactual spine; spine branches interleaved step-by-step $j=0,1,\dots$ as $\textsc{Sub}_j \to \textsc{InsTail}_j \to \textsc{Del}_j$ for $j \ge 1$; no post-budget re-sorting, no value-dependent DP pruning, and no spine-conditioned draft bypass at $T > 0$).
+(ii)~\textbf{Unconditional Virtual-Slot Reservation} (every stochastic proposal with $q_m \neq \delta$ checks $\texttt{virtual\_nodes} < B_{\max}$ before inspecting its realized token ID and increments $\texttt{virtual\_nodes}$ by $1$ unconditionally, even on token collision);
+(iii)~\textbf{Filtration-Aligned Phase-2 Ordering} (regular draft tree inserted in strict BFS order, independent of the counterfactual spine; spine branches interleaved step-by-step $j=0,1,\dots$ as $\textsc{Sub}_j \to \textsc{InsTail}_j \to \textsc{Del}_j$ for $j \ge 1$; no post-budget re-sorting, no value-dependent DP pruning, and no spine-conditioned draft bypass at $T > 0$); and
+(iv)~\textbf{Fresh Target-First Cross-Round Extraction} (each counterfactual spine step $w_j$ is sampled freshly from $p_{\text{cf},j}$ with independent RNG state, following $\texttt{children\_by\_token.get}(w_j)$ without running rejection sampling against prior-round tree children).
 Then sequential rejection verification at each visited node $u \in \mathcal{T}_t$ with normalized residual
 \[
   p_{\text{res}}^{(m)}(x) = \frac{\max\bigl(0,\; p_{\text{res}}^{(m-1)}(x) - q_m(x)\bigr)}{\sum_{x'} \max\bigl(0,\; p_{\text{res}}^{(m-1)}(x') - q_m(x')\bigr)}
 \]
-(where $q_m = \delta_{c}$ for deterministic edges and $q_m = p_{\text{cf},j}$ or $q_{\text{draft}}$ for stochastic edges) emits an output sequence whose joint probability distribution is identically equal to standard autoregressive decoding from $p$, for arbitrary vocabulary size, arbitrary sampling filters $(T, \text{top-}k, \text{top-}p, \text{min-}p)$, and arbitrary tight or saturated node budgets $B_{\max} \ge 1$.
+(where $q_m = \delta_{c}$ for deterministic edges and $q_m = p_{\text{cf},j}$ or $q_{\text{draft}}$ for stochastic edges) emits a multi-round output sequence whose joint probability distribution is identically equal to standard autoregressive decoding from $p$, for arbitrary vocabulary size, arbitrary sampling filters $(T, \text{top-}k, \text{top-}p, \text{min-}p)$, arbitrary multi-round \textsc{Ins}/\textsc{Sub} collisions, and arbitrary tight or saturated node budgets $B_{\max} \ge 1$.
 \end{theorem}
 \begin{proof}[Proof Sketch]
-At every node $u$ reached along an accepted path, let $\mathcal{F}_{u,m-1}$ be the $\sigma$-algebra generated by $\mathcal{H}_t$, the accepted path to $u$, and the proposals $1, \dots, m{-}1$ already tested and rejected at $u$. By~(i), Phase-1 deterministic proposals are $\mathcal{H}_t$-measurable and leave a strictly deterministic residual budget $B_{\text{stoch}} = \max(0, B_{\max} - |\mathcal{T}_{\text{Phase1}}|)$. By~(ii)--(iii), the indicator $I_{u,m} \in \{0,1\}$ that stochastic proposal $m$ at node $u$ is admitted into $\mathcal{T}_t$ depends solely on $B_{\text{stoch}}$ and slot counts from strictly earlier BFS/step-index levels or independent branches, and never on $X_{u,m}$ itself or any descendant conditioned on $X_{u,m}$; hence $X_{u,m} \mid (\mathcal{F}_{u,m-1}, I_{u,m}=1) \sim q_{u,m}$ holds identically. Standard sequential rejection induction over $m$ therefore yields exact target marginal $p(\cdot \mid \text{path}(u))$ at every node $u$, and induction over emitted positions gives exact joint distribution equivalence. Full proof details and verification on both tight-budget counterexamples ($B_{\max}=2$ and $B_{\max}=16$ saturated suffix) appear in Appendix~\ref{app:proofs} and Appendix~\ref{app:audit}.
+At every node $u$ reached along an accepted path in round $t$, let $\mathcal{F}_{u,m-1}$ be the $\sigma$-algebra generated by $\mathcal{H}_t$, the accepted path to $u$, and the proposals $1, \dots, m{-}1$ already tested and rejected at $u$. By~(iv), every counterfactual spine draw $w_j$ attached in round $t$ is drawn afresh from $p_{\text{cf},j}$ independently of all prior-round random outcomes conditioned on $\mathcal{H}_t$, so cross-round deduplication or branch selection in round $t{-}1$ never biases $w_j$'s conditional law. By~(i)--(iii), Phase-1 deterministic proposals leave a deterministic residual budget $B_{\text{stoch}} = \max(0, B_{\max} - |\mathcal{T}_{\text{Phase1}}|)$, and the admission indicator $I_{u,m} \in \{0,1\}$ of stochastic proposal $m$ depends only on $B_{\text{stoch}}$ and slot counts from strictly earlier BFS/step levels or independent branches, never on $X_{u,m}$ or its descendants; hence $X_{u,m} \mid (\mathcal{F}_{u,m-1}, I_{u,m}=1) \sim q_{u,m}$ holds identically. Sequential rejection induction over $m$ yields exact marginal $p(\cdot \mid \text{path}(u))$ at every node $u$, and induction over emitted tokens across rounds yields exact multi-round joint distribution equivalence. Full proof details and verification on all three counterexamples (budget-2 \textsc{Sub}/\textsc{Ins}, budget-16 saturated suffix, and 3-round cross-round \textsc{Ins}/\textsc{Sub} collision under both unfiltered and finite-logit $\text{top-}p{=}0.99$ targets) appear in Appendix~\ref{app:proofs} and Appendix~\ref{app:audit}.
 \end{proof}
 
 \subsection{Roofline System Co-Design}
@@ -141,17 +142,17 @@ Let $\mathcal{T}$ be \emph{any} rooted tree with $N$ nodes and $L$ leaves ($L \l
 \[
   D_{\text{fork}}(\mathcal{T}) \;\le\; \lfloor \log_2 L \rfloor.
 \]
-Consequently, for \emph{every} possible 16-node Gated-DeltaNet candidate tree ($L \le 15$), $D_{\text{fork}} \le 3$ holds unconditionally, bounding total on-chip shared memory at $20{,}096 + 3 \times 16{,}384 = \mathbf{69{,}248\,\text{B}}$ ($\mathbf{67.625\,\text{KiB}} < 99\,\text{KiB}$ Blackwell SM120 opt-in limit) with \textbf{zero global HBM checkpoint writes}.
+Consequently, for \emph{every} possible 16-node Gated-DeltaNet candidate tree ($L \le 15$), $D_{\text{fork}} \le 3$ holds unconditionally, bounding total on-chip shared memory at $20{,}224 + 3 \times 16{,}384 = \mathbf{69{,}376\,\text{B}}$ ($\mathbf{67.75\,\text{KiB}}$) for the non-fused \texttt{RecTreeSmem<20,16>} kernel and $22{,}528 + 3 \times 16{,}384 = \mathbf{71{,}680\,\text{B}}$ ($\mathbf{70.00\,\text{KiB}}$) for the fused 4-block cluster \texttt{RecTreeClusterSmem<20,16>} kernel---both strictly below Blackwell SM120's $101{,}376\,\text{B}$ ($99\,\text{KiB}$) opt-in limit with \textbf{zero global HBM checkpoint writes}. In active serving inside Basalt, the default planner targets $D_{\text{fork}} \le 1$ ($43{,}008\,\text{B}$, preserving 2\,blocks/SM occupancy) and CUDA-Graph capture instantiates up to $D_{\text{fork}} \le 2$ ($55{,}296\,\text{B}$, 1\,block/SM).
 \end{proposition}
 \noindent\emph{Proof sketch.} Entering any non-final child $c_i$ while retaining its parent's slot satisfies $w(c_i) \le \lfloor w(u)/2 \rfloor$, halving remaining leaf count at each stack increment; entering the final heaviest child $c_m$ frees $u$'s slot immediately. The full inductive proof and randomized + worst-case stress verification across 20,001 trees appear in Appendix~\ref{app:proofs} and Figure~\ref{fig:mechanics}A.
 
 \section{Experiments}
-All NVIDIA L4 (24\,GB, $300\,\text{GB/s}$) and Blackwell G4 (96\,GB RTX PRO 6000 SM120) pure-Transformer benchmarks generate 256 tokens per prompt, auditing greedy parity against AR (reporting raw exact-match, $\le 0.5$ BF16 tie, and $> 0.5$ counts plus IEEE-754 FP32 resolution in Appendix~\ref{app:audit}). All paired confidence intervals use 10,000-resample paired prompt bootstrap. Figure~\ref{fig:hero} summarizes end-to-end results across all six model scales and both GPU architectures.
+All NVIDIA L4 (24\,GB, $300\,\text{GB/s}$) and Blackwell G4 (96\,GB RTX PRO 6000 SM120) pure-Transformer benchmarks run with generation cap $\texttt{max\_new\_tokens}=256$ (early EOS allowed), auditing greedy parity against AR (reporting raw exact-match, $\le 0.5$ BF16 near-tie, and $> 0.5$ counts, plus IEEE-754 FP32 resolution of the sole $>0.5$ site and separate exact-tie \texttt{argmax} parity testing in Appendix~\ref{app:audit}). All paired confidence intervals use 10,000-resample paired prompt bootstrap. Figure~\ref{fig:hero} summarizes end-to-end results across our GPU benchmark suite.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\textwidth]{llr_l4_hero.png}
-\caption{End-to-end LLR benchmarks across six model scales on NVIDIA L4 24\,GB (Panels A--C: 7B/8B BF16, Rowwise FP8, Fused+Split-K W4A16, full 6-step incremental ablation transparently including \texttt{A3} $-2.3\%$, and external Tier-2 corpus proof) and Blackwell G4 96\,GB (Panel B right: \texttt{Qwen3-32B} BF16 \& Fused W4A16; Panel D: Basalt C++20 27B NVFP4 end-to-end SM120 multi-branch tree vs.\ 1D chain).}
+\caption{End-to-end LLR benchmarks on NVIDIA L4 24\,GB (Panels A--C: 7B/8B BF16, Rowwise FP8, Fused+Split-K W4A16, full 6-step incremental ablation transparently including \texttt{A3} $-2.3\%$, and external Tier-2 corpus proof) and Blackwell G4 96\,GB (Panel B right: \texttt{Qwen3-32B} BF16 \& Fused W4A16; Panel D: Basalt C++20 dense \texttt{Qwen3.8-27B} NVFP4 end-to-end SM120 multi-branch tree vs.\ 1D chain).}
 \label{fig:hero}
 \end{figure}
 
@@ -160,34 +161,34 @@ Table~\ref{tab:main_l4} evaluates LLR in full BF16 across three open-weight mode
 
 \begin{table}[h]
 \centering
-\footnotesize
-\setlength{\tabcolsep}{4pt}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
 \begin{tabular}{llrrrrrr}
 \toprule
-Model Family (VRAM) & Split ($N$) & AR-HF & ZD-LLR & E3-Ch/SD & E3-Tree & \textbf{LLR Full} & vs.\ AR / Tree \\
+Model (VRAM) & Split ($N$) & AR & ZD & Ch/SD & Tree & \textbf{LLR Full} & AR / Tree \\
 \midrule
-\multirow{5}{*}{\shortstack[l]{\texttt{Qwen3-8B}\\+ EAGLE-3 FP8\\(15.71\,GiB)}}
+\multirow{5}{*}{\shortstack[l]{\texttt{Qwen3-8B}\\+ E3 FP8\\(15.7\,GiB)}}
   & Code-Edit ($16$) & 14.40 & \underline{42.20} & 35.88 & 41.85 & \textbf{60.21} ($\pm$12.5) & \textbf{4.18$\times$ / +43.9\%} \\
   & HumanEval ($24$) & 14.42 & 29.64 & 36.30 & 43.77 & \textbf{57.73} ($\pm$9.4) & \textbf{4.00$\times$ / +31.9\%} \\
   & GSM8K ($24$)     & 14.42 & 27.72 & 38.84 & 47.64 & \textbf{49.46} ($\pm$5.1) & \textbf{3.43$\times$ / +3.8\%} \\
   & MT-Bench ($24, T{=}0$) & 14.43 & 18.88 & 30.21 & 37.42 & \textbf{37.95} ($\pm$5.0) & \textbf{2.63$\times$ / +1.4\%} \\
   & MT-Bench ($24, T{=}0.7$) & 14.24 & --- & --- & 31.60 & \textbf{32.98} ($\pm$5.5) & \textbf{2.32$\times$ / +4.4\%} \\
 \midrule
-\multirow{5}{*}{\shortstack[l]{\texttt{Llama-3.1-8B}\\+ EAGLE-3 FP8\\(16.42\,GiB)}}
+\multirow{5}{*}{\shortstack[l]{\texttt{Llama-3.1-8B}\\+ E3 FP8\\(16.4\,GiB)}}
   & Code-Edit ($16$) & 14.94 & 38.63 & 42.85 & 51.75 & \textbf{61.30} ($\pm$8.8) & \textbf{4.10$\times$ / +18.5\%} \\
   & HumanEval ($24$) & 14.96 & 28.19 & 41.87 & 51.65 & \textbf{54.20} ($\pm$5.3) & \textbf{3.62$\times$ / +4.9\%} \\
   & GSM8K ($24$)     & 14.95 & 31.08 & 41.22 & 50.79 & 50.80 ($\pm$4.5) & 3.40$\times$ / +0.0\% \\
   & MT-Bench ($24, T{=}0$) & 14.95 & 20.32 & 32.47 & 40.05 & \textbf{40.71} ($\pm$6.1) & \textbf{2.72$\times$ / +1.6\%} \\
   & MT-Bench ($24, T{=}0.7$) & 14.79 & --- & --- & 34.57 & \textbf{34.84} ($\pm$5.5) & \textbf{2.36$\times$ / +0.8\%} \\
 \midrule
-\multirow{4}{*}{\shortstack[l]{\texttt{Qwen2.5-7B}\\+ \texttt{0.5B} Draft\\($G{=}7$, 15.19\,GiB)}}
+\multirow{4}{*}{\shortstack[l]{\texttt{Qwen2.5-7B}\\+ \texttt{0.5B} Draft\\($G{=}7$, 15.2G)}}
   & Code-Edit ($12$) & 16.17 & --- & 28.75 & --- & \textbf{42.98} ($\pm$15.5) & \textbf{2.66$\times$ / +49.5\%} \\
   & HumanEval ($20$) & 16.18 & --- & 23.65 & --- & \textbf{29.13} ($\pm$4.5) & \textbf{1.80$\times$ / +23.2\%} \\
   & GSM8K ($20$)     & 16.19 & --- & 28.15 & --- & \textbf{34.45} ($\pm$3.3) & \textbf{2.13$\times$ / +22.4\%} \\
   & MT-Bench ($20$)  & 16.19 & --- & 16.82 & --- & \textbf{22.52} ($\pm$3.6) & \textbf{1.39$\times$ / +33.9\%} \\
 \bottomrule
 \end{tabular}
-\caption{Three-family BF16 throughput (aggregate tok/s, per-prompt std in parentheses, 256\,tok) on NVIDIA L4 across 296 total evaluations (248 greedy + 48 stochastic $T{=}0.7$). Raw greedy audit across all 248 greedy prompts: 68/248 full-256-tok exact vs.\ $Q{=}1$ AR, 179/248 BF16 near-tie ($\le 0.5$), and 1/248 $> 0.5$ (\texttt{Qwen3} \texttt{EventEmitter\_7} pos.\ 184, where an IEEE-754 FP32 reference confirms LLR matched true FP32 argmax while BF16 $Q{=}1$ AR drifted by 1 ULP; Appendix~\ref{app:audit}). Underlined Zero-Draft LLR (0\,GB draft VRAM) beats EAGLE-3 Tree on Qwen3 Code-Edit.}
+\caption{Three-family BF16 throughput (aggregate tok/s, per-prompt std in parentheses, generation cap 256\,tok with early EOS) on NVIDIA L4 across 296 total evaluations (248 greedy + 48 stochastic $T{=}0.7$). Raw greedy audit across all 248 greedy prompts: 68/248 exact vs.\ $Q{=}1$ AR, 179/248 BF16 near-tie ($\le 0.5$), and 1/248 $> 0.5$ (\texttt{Qwen3} \texttt{EventEmitter\_7} pos.\ 184, where an IEEE-754 FP32 check resolves that site locally in favor of LLR without claiming to diagnose the remaining 179 near-ties; Appendix~\ref{app:audit}). Underlined Zero-Draft LLR (0\,GB draft VRAM) beats EAGLE-3 Tree on Qwen3 Code-Edit.}
 \label{tab:main_l4}
 \end{table}
 
@@ -196,69 +197,98 @@ LLR's Triton Dynamic-KV GQA attention cuts $B=48$ pass latency by $-8.5\%$ to $-
 
 \begin{table}[h]
 \centering
-\footnotesize
-\setlength{\tabcolsep}{4.5pt}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
 \begin{tabular}{lrrrrr}
 \toprule
-Incremental Configuration (\texttt{Qwen3-8B} BF16, L4, $N=32$, 256\,tok) & Agg.\ tok/s & Mean $\pm$ Std & $\tau$ & Draft OH & Speedup \\
+Configuration (\texttt{Qwen3-8B} BF16, L4, $N{=}32$) & Agg.\ t/s & Mean $\pm$ Std & $\tau$ & Draft & Speedup \\
 \midrule
 AR (HF SDPA) & 14.42 & 14.42 $\pm$ 0.01 & 1.00 & 0.0\% & 1.00$\times$ \\
-A0: Vanilla EAGLE-3 Chain (HF SDPA) & 30.58 & 30.97 $\pm$ 4.08 & 2.67 & 10.6\% & 2.12$\times$ \\
-A1: Vanilla EAGLE-3 Tree (HF SDPA) & 36.97 & 37.77 $\pm$ 5.89 & 3.50 & 13.8\% & 2.56$\times$ \\
-A2: + LLR Triton Dynamic-KV GQA Attention & 41.08 & 41.93 $\pm$ 5.97 & 3.54 & 15.3\% & 2.85$\times$ (+11.1\%) \\
-A3: + 3-Way Regrafting + \texttt{EditGate} alone & 40.13 & 41.03 $\pm$ 5.64 & 3.50 & 14.0\% & 2.78$\times$ (-2.3\%) \\
-A4: + Suffix Fast-Path \& 3-Gram Target Bank & 49.02 & 51.27 $\pm$ 13.55 & 4.41 & 13.9\% & 3.40$\times$ (+19.3\%) \\
-\textbf{A5: Full LLR (+ Online EMA Budget Controller)} & \textbf{49.92} & \textbf{51.83 $\pm$ 12.89} & \textbf{4.39} & \textbf{12.6\%} & \textbf{3.46$\times$ (+21.5\% vs.\ A2)} \\
+A0: Vanilla E3 Chain (HF SDPA) & 30.58 & 30.97 $\pm$ 4.08 & 2.67 & 10.6\% & 2.12$\times$ \\
+A1: Vanilla E3 Tree (HF SDPA) & 36.97 & 37.77 $\pm$ 5.89 & 3.50 & 13.8\% & 2.56$\times$ \\
+A2: + Triton Dyn-KV GQA & 41.08 & 41.93 $\pm$ 5.97 & 3.54 & 15.3\% & 2.85$\times$ (+11.1\%) \\
+A3: + 3-Way Regraft + \texttt{EditGate} & 40.13 & 41.03 $\pm$ 5.64 & 3.50 & 14.0\% & 2.78$\times$ ($-$2.3\%) \\
+A4: + Suffix FP \& 3-Gram Bank & 49.02 & 51.27 $\pm$ 13.55 & 4.41 & 13.9\% & 3.40$\times$ (+19.3\%) \\
+\textbf{A5: Full LLR (+ EMA Ctrl)} & \textbf{49.92} & \textbf{51.83 $\pm$ 12.89} & \textbf{4.39} & \textbf{12.6\%} & \textbf{3.46$\times$ (+21.5\%)} \\
 \midrule
-\multicolumn{6}{l}{\emph{External Tier-2 \texttt{CorpusSuffixIndex} Proof ($N=12$, reference code strictly absent from prompt, 12/12 err=0):}} \\
-AR (15.82\,tok/s) $\to$ LLR Tier-1 Only & 39.49 & 39.63 $\pm$ 2.50 & 3.47 & 12.8\% & 2.50$\times$ (FP 49/57) \\
-\textbf{LLR + Tier-2 Persistent External Corpus} & \textbf{42.04} & \textbf{42.18 $\pm$ 2.45} & \textbf{3.63} & \textbf{11.0\%} & \textbf{2.66$\times$ (+6.5\%, FP 123/137)} \\
+\multicolumn{6}{l}{\emph{External Tier-2 \texttt{CorpusSuffixIndex} ($N{=}12$, code absent from prompt, 12/12 err=0):}} \\
+AR ($15.82$) $\to$ LLR Tier-1 Only & 39.49 & 39.63 $\pm$ 2.50 & 3.47 & 12.8\% & 2.50$\times$ (ref) \\
+\textbf{LLR + Tier-2 Ext.\ Corpus} & \textbf{42.04} & \textbf{42.18 $\pm$ 2.45} & \textbf{3.63} & \textbf{11.0\%} & \textbf{2.66$\times$ (+6.5\%)} \\
 \bottomrule
 \end{tabular}
-\caption{Six-step incremental ablation ($N=32$) and pure external-corpus Tier-2 proof ($N=12$) on \texttt{Qwen3-8B} BF16 (L4).}
+\caption{Six-step incremental ablation ($N{=}32$, generation cap 256\,tok; A5 speedup $+21.5\%$ is vs.\ A2) and pure external-corpus Tier-2 proof ($N{=}12$; Fast-Path hits rise $2.5\times$ from 49/57 to 123/137) on \texttt{Qwen3-8B} BF16 (L4).}
 \label{tab:ablation}
 \end{table}
 
-\paragraph{Paired Leave-One-Out Attribution \& Matched-Budget SuffixDecoding Comparison.}
-To isolate the exact marginal contribution of every component under identical weights (\texttt{Qwen3-8B} BF16), identical Triton GQA kernel, identical EAGLE-3 FP8 drafter, identical budget ($B_{\max}=48$), and identical prompts ($N=32$: 16 high-repeat Code-Edit + 16 low-repeat HumanEval/MT-Bench), Table~\ref{tab:paired_ablation} evaluates nine paired configurations and reports paired 95\% bootstrap CIs (full per-prompt JSON saved in \texttt{outputs\_l4\_paper/}).
+\paragraph{Paired Leave-One-Out Attribution \& In-Engine Matched-Budget Suffix Comparison.}
+To isolate the exact marginal contribution of every component under identical weights (\texttt{Qwen3-8B} BF16), identical Triton GQA kernel, identical EAGLE-3 FP8 drafter, identical budget ($B_{\max}=48$), and identical prompts ($N=32$: 16 high-repeat Code-Edit + 16 low-repeat HumanEval/MT-Bench), Table~\ref{tab:paired_ablation} evaluates nine paired configurations and reports paired 95\% bootstrap CIs (full per-prompt JSON saved in \texttt{outputs\_l4\_paper/}). Note that \texttt{C5} is an in-engine SuffixDecoding-style baseline matched on kernel and budget, rather than a direct run of the official SuffixDecoding engine.
 
 \begin{table}[h]
 \centering
-\footnotesize
-\setlength{\tabcolsep}{3pt}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
 \begin{tabular}{lrrrrrrl}
 \toprule
-Config ($N{=}32$: 16 CE + 16 LowRep) & \multicolumn{2}{c}{All ($32$)} & \multicolumn{2}{c}{CE ($16$)} & \multicolumn{2}{c}{Low ($16$)} & Paired 95\% CI (tok/s) \\
+Config ($N{=}32$: 16 CE + 16 Low) & \multicolumn{2}{c}{All ($32$)} & \multicolumn{2}{c}{CE ($16$)} & \multicolumn{2}{c}{Low ($16$)} & Paired 95\% CI (tok/s) \\
  & tok/s & $\tau$ & tok/s & $\tau$ & tok/s & $\tau$ & \\
 \midrule
-C0: Vanilla E3-Tree (Triton) & 42.05 & 3.63 & 41.85 & 3.62 & 42.28 & 3.63 & Baseline (AR $=15.74$) \\
-C3: w/o Suffix (Regraft+Bank) & 44.08 & 3.97 & 45.57 & 4.16 & 42.48 & 3.77 & $+4.8\%$ $[+2.3, +7.4]$ vs.\ C0 \\
-C4: w/o 3-Gram Bank & 51.37 & 4.51 & 56.43 & 4.98 & 46.54 & 4.07 & C1/C4: $+4.2\%$ $[+2.0, +6.2]$ \\
-C5: Suffix-Only (SuffixDec.-style) & 53.24 & 4.64 & 58.34 & 5.15 & 48.40 & 4.17 & $+26.6\%$ $[+19.4, +34.9]$ vs.\ C0 \\
-C1: Full LLR (w/ \texttt{EditGate} FP) & 53.52 & 4.71 & 60.06 & 5.29 & 47.59 & 4.19 & $+27.3\%$ $[+18.5, +37.0]$ vs.\ C0 \\
-\textbf{C1b: Passive Regraft (no g-FP)} & \textbf{54.63} & \textbf{4.86} & \textbf{62.37} & \textbf{5.55} & 47.88 & \textbf{4.26} & \textbf{+2.1\%} $[+0.1, +4.3]$ vs.\ C1 \\
-\textbf{C2: Suffix+Bank (no Regraft)} & \textbf{55.39} & 4.82 & 62.19 & 5.45 & \textbf{49.20} & 4.25 & \textbf{+4.0\%} $[+2.4, +5.7]$ vs.\ C5 \\
+C0: Vanilla E3-Tree (Triton) & 42.05 & 3.63 & 41.85 & 3.62 & 42.28 & 3.63 & Baseline (AR $=15.74$, CE $15.70$) \\
+C3: w/o Suffix (Regraft+Bank) & 44.08 & 3.97 & 45.57 & 4.16 & 42.48 & 3.77 & $+4.8\%$ $[+2.3\%,+7.4\%]$ vs.\ C0 \\
+C4: w/o 3-Gram Bank & 51.37 & 4.51 & 56.43 & 4.98 & 46.54 & 4.07 & C1/C4: $+4.2\%$ $[+2.0\%,+6.2\%]$ \\
+C5: Suffix-Only (in-engine) & 53.24 & 4.64 & 58.34 & 5.15 & 48.40 & 4.17 & $+26.6\%$ $[+19.4\%,+34.9\%]$ vs.\ C0 \\
+C1: Full LLR (w/ \texttt{EditGate} FP) & 53.52 & 4.71 & 60.06 & 5.29 & 47.59 & 4.19 & $+27.3\%$ $[+18.5\%,+37.0\%]$ vs.\ C0 \\
+\textbf{C1b: Passive Regraft (no g-FP)} & \textbf{54.63} & \textbf{4.86} & \textbf{62.37} & \textbf{5.55} & 47.88 & \textbf{4.26} & \textbf{+2.1\%} $[+0.1\%,+4.3\%]$ vs.\ C1 \\
+\textbf{C2: Suffix+Bank (no Regraft)} & \textbf{55.39} & 4.82 & 62.19 & 5.45 & \textbf{49.20} & 4.25 & \textbf{+4.0\%} $[+2.4\%,+5.7\%]$ vs.\ C5 \\
 \midrule
 C7: Zero-Draft w/o Regrafting & 26.94 & 1.90 & 37.95 & 2.70 & 20.20 & 1.41 & Suffix+Bank only (0\,GB) \\
-\textbf{C6: Zero-Draft Full (+Regraft)} & \textbf{30.18} & \textbf{2.17} & \textbf{42.15} & \textbf{3.08} & \textbf{22.76} & \textbf{1.62} & \textbf{+12.0\%} $[+9.9, +14.2]$ vs.\ C7 \\
+\textbf{C6: Zero-Draft Full (+Regraft)} & \textbf{30.18} & \textbf{2.17} & \textbf{42.15} & \textbf{3.08} & \textbf{22.76} & \textbf{1.62} & \textbf{+12.0\%} $[+9.9\%,+14.2\%]$ vs.\ C7 \\
 \bottomrule
 \end{tabular}
-\caption{Paired leave-one-out attribution and matched-budget SuffixDecoding comparison (\texttt{Qwen3-8B} BF16, L4, identical Triton GQA kernel and $B_{\max}{=}48$, 256\,tok). Paired CIs reveal a clear two-regime law: in Zero-Draft mode (0\,GB VRAM), 3-way regrafting adds \textbf{+12.03\%} ($+11.06\%$ CE, $+12.68\%$ LowRep); with a strong EAGLE-3 drafter, disabling \texttt{EditGate} neural bypasses (\texttt{C1b}) recovers highest $\tau$ ($4.86$ overall; $5.55$ and $62.37\,\text{tok/s}$ on CE, $+6.90\%$ $[+4.23\%, +9.64\%]$ vs.\ C5), while the rejected-logit 3-gram bank adds \textbf{+4.04\%} ($+6.59\%$ $[+4.63\%, +8.49\%]$ on CE) over SuffixDecoding-style \texttt{C5}.}
+\caption{Paired leave-one-out attribution and in-engine matched-budget SuffixDecoding-style comparison (\texttt{Qwen3-8B} BF16, L4, identical Triton GQA kernel, $B_{\max}{=}48$, generation cap 256\,tok; same-run CE AR $=15.70\,\text{tok/s}$, so C1b's $62.37\,\text{tok/s} = 3.97\times$ AR and $+49.0\%$ $[+38.5\%,+60.9\%]$ vs.\ C0). Paired CIs reveal a clear regime law: in Zero-Draft mode (0\,GB VRAM), 3-way regrafting adds \textbf{+12.03\%} (32/32 prompts faster); with a strong EAGLE-3 tree drafter, the rejected-logit 3-gram bank adds \textbf{+4.04\%} ($+6.59\%$ $[+4.63\%,+8.49\%]$ on CE) over in-engine Suffix-only \texttt{C5}, while adding passive 3-way regrafting on top of Suffix+Bank (\texttt{C1b} vs.\ \texttt{C2}) raises $\tau$ ($4.82\to 4.86$; CE $5.45\to 5.55$) with wall-clock near parity ($-1.37\%$ $[-3.65\%,+0.62\%]$ overall; $+0.29\%$ $[-1.04\%,+1.64\%]$ on CE).}
 \label{tab:paired_ablation}
 \end{table}
 
-Table~\ref{tab:paired_ablation} uncovers an honest, mechanistically crisp two-regime attribution:
+Table~\ref{tab:paired_ablation} uncovers an honest, mechanistically crisp regime law:
 \begin{enumerate}
-  \item \textbf{Zero-Draft / weak-drafter regime (\texttt{C6} vs.\ \texttt{C7}):} When no strong neural drafter is attached (0\,GB extra VRAM), 3-way counterfactual regrafting delivers a large, statistically significant \textbf{+12.03\%} speedup (95\% CI $[+9.86\%, +14.17\%]$; $\tau: 1.90 \to 2.17$) across \emph{both} Code-Edit ($+11.06\%$, enabling Zero-Draft $42.15\,\text{tok/s}$ to beat EAGLE-3 Tree $41.85\,\text{tok/s}$) and low-repeat HumanEval/MT-Bench ($+12.68\%$, where suffix matches are sparse).
-  \item \textbf{Strong EAGLE-3 drafter regime (\texttt{C0}--\texttt{C5}):} First, both rejected-logit recycling mechanisms contribute cleanly: without suffix (\texttt{C3} vs.\ \texttt{C0}), regrafting + 3-gram bank adds $+4.84\%$ ($[+2.25\%, +7.41\%]$; $+8.89\%$ on Code-Edit); on top of a matched-budget SuffixDecoding-style baseline (\texttt{C2} vs.\ \texttt{C5}), the online 3-gram bank adds \textbf{+4.04\%} ($[+2.36\%, +5.74\%]$; \textbf{+6.59\%} $[+4.63\%, +8.49\%]$ on Code-Edit). Second, \texttt{C1}'s \texttt{EditGate} graft-bypass penalized EAGLE-3 ($-3.37\%$ vs.\ \texttt{C2}) by skipping neural drafting on lower-confidence spines; turning off only \texttt{EditGate} bypass while keeping passive 3-way regrafting (\texttt{C1b}, now the default in \texttt{LLRConfig.recommended()}) gains $+2.07\%$ ($[+0.08\%, +4.32\%]$) over \texttt{C1}, achieves the highest overall $\tau$ ($4.86$) and highest Code-Edit speed (\textbf{62.37\,tok/s}, $\tau=5.55$, $\Delta\tau = +0.103$ $[+0.022, +0.188]$ over \texttt{C2}), while on low-repeat tasks bucket transitions ($B_{32} \to B_{48}$) make \texttt{C2} slightly faster in wall-clock ($49.20$ vs.\ $47.88\,\text{tok/s}$, $-2.68\%$ CI $[-6.17\%, +0.53\%]$ crossing zero).
+  \item \textbf{Zero-Draft / weak-drafter regime (\texttt{C6} vs.\ \texttt{C7}):} When no strong neural drafter is attached (0\,GB extra VRAM), 3-way counterfactual regrafting delivers a large, statistically significant \textbf{+12.03\%} speedup (95\% CI $[+9.86\%, +14.17\%]$, faster on 32/32 prompts; $\tau: 1.90 \to 2.17$) across \emph{both} Code-Edit ($+11.06\%$, enabling Zero-Draft $42.15\,\text{tok/s}$ to match EAGLE-3 Tree $41.85\,\text{tok/s}$, $+0.72\%$ CI $[-9.84\%,+12.19\%]$) and low-repeat HumanEval/MT-Bench ($+12.68\%$, where suffix matches are sparse).
+  \item \textbf{Strong EAGLE-3 tree drafter regime (\texttt{C0}--\texttt{C5}):} First, both rejected-logit recycling mechanisms contribute cleanly when isolated: without suffix (\texttt{C3} vs.\ \texttt{C0}), regrafting + 3-gram bank adds $+4.84\%$ ($[+2.25\%, +7.41\%]$; $+8.89\%$ on Code-Edit); on top of the in-engine SuffixDecoding-style baseline (\texttt{C2} vs.\ \texttt{C5}), the online 3-gram bank adds \textbf{+4.04\%} ($[+2.36\%, +5.74\%]$; \textbf{+6.59\%} $[+4.63\%, +8.49\%]$ on Code-Edit). Second, \texttt{C1}'s \texttt{EditGate} graft-bypass penalized EAGLE-3 ($-3.37\%$ vs.\ \texttt{C2}) by skipping neural drafting on lower-confidence spines; turning off only \texttt{EditGate} bypass while keeping passive 3-way regrafting (\texttt{C1b}, now the default in \texttt{LLRConfig.recommended()}) gains $+2.07\%$ ($[+0.08\%, +4.32\%]$) over \texttt{C1}, achieves the highest overall $\tau$ ($4.86$) and highest Code-Edit speed (\textbf{62.37\,tok/s}, $3.97\times$ same-run AR, $+49.02\%$ $[+38.52\%,+60.87\%]$ vs.\ \texttt{C0}, $\tau=5.55$), while relative to \texttt{C2} alone its wall-clock delta is near zero ($-1.37\%$ CI $[-3.65\%,+0.62\%]$ overall; $+0.29\%$ CI $[-1.04\%,+1.64\%]$ on CE) because extra passive graft nodes occasionally push low-repeat steps across the $B_{32} \to B_{48}$ CUDA-Graph bucket boundary.
 \end{enumerate}
+
+\paragraph{1D MTP/Chain Attribution (Fixed $B{=}16$ Bucket) \& Cross-Family Zero-Draft Proof (\texttt{Llama-3.1-8B}).}
+To test our bucket-transition and sibling-coverage hypothesis directly, Table~\ref{tab:three_regime} evaluates two additional paired suites on NVIDIA L4 BF16 (\texttt{outputs\_l4\_paper/l4\_rev2\_value\_proof\_results.json}): (a)~\textbf{1D MTP/Chain speculation} (\texttt{Qwen3-8B}, $N{=}32$) where rejected-logit recycling fills spare slots inside the \emph{exact same} $B{=}16$ CUDA-Graph bucket (zero bucket-jump tax and zero suffix lookup), and (b)~\textbf{Cross-family Zero-Draft} (\texttt{Llama-3.1-8B-Instruct}, $N{=}24$, 0\,GB extra VRAM). Inside fixed $B{=}16$, pure 3-way regrafting alone (\texttt{M1} vs.\ \texttt{M0}) yields \textbf{+4.06\%} (28/32 prompts faster, salvaging 1,120 tokens with zero bank and zero suffix), and adding the online 3-gram bank (\texttt{M2} vs.\ \texttt{M0}, still zero suffix) reaches \textbf{+12.78\%} (31/32 faster, \textbf{+15.96\%} on CE and \textbf{+9.50\%} on unseen low-repeat prompts, salvaging 2,187 tokens); stacking full LLR reaches \textbf{+39.07\%} on 1D chains (\texttt{M3}) and \textbf{+53.34\%} with full tree verification (\texttt{M4}, 32/32 faster). On \texttt{Llama-3.1-8B} Zero-Draft, 3-way regrafting delivers \textbf{+14.73\%} (24/24 prompts faster, \textbf{+15.92\%} on low-repeat tasks)---combining with \texttt{Qwen3-8B} for a \textbf{56/56 (100\%) win rate across two model families}. Together, Tables~\ref{tab:paired_ablation} and~\ref{tab:three_regime} establish a complete three-regime law: rejected-logit recycling yields large, universal wall-clock gains whenever the baseline drafter leaves sibling slots open (Zero-Draft or 1D MTP/chain), while on wide 2D beam-4 trees the 3-gram bank and suffix fast-path continue to compound cleanly.
+
+\begin{table}[h]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{lrrrrrrl}
+\toprule
+Regime / Configuration (L4 BF16) & \multicolumn{2}{c}{All} & \multicolumn{2}{c}{CE} & \multicolumn{2}{c}{LowRep} & Paired 95\% CI (Wins) \\
+ & tok/s & $\tau$ & tok/s & $\tau$ & tok/s & $\tau$ & \\
+\midrule
+\multicolumn{8}{l}{\emph{Panel A: 1D MTP/Chain Attribution (\texttt{Qwen3-8B} BF16, $N{=}32$: 16 CE + 16 Low, same Triton GQA):}} \\
+M0: Vanilla 1D MTP Chain ($B{=}16$) & 35.47 & 2.88 & 36.33 & 2.96 & 34.54 & 2.80 & Baseline (1D chain) \\
+M1: + 3-Way Regraft Only ($B{=}16$) & 36.91 & 3.01 & 37.91 & 3.10 & 35.83 & 2.92 & \textbf{+4.1\%} $[+2.8\%,+5.3\%]$ (28/32) \\
+\textbf{M2: + Regraft + Bank ($B{=}16$, no Sfx)} & \textbf{40.01} & \textbf{3.28} & \textbf{42.13} & \textbf{3.47} & \textbf{37.82} & \textbf{3.09} & \textbf{+12.8\%} $[+11.0\%,+14.5\%]$ (31/32) \\
+\textbf{M3: 1D MTP + Full LLR} & \textbf{49.33} & \textbf{4.08} & \textbf{58.80} & \textbf{4.91} & \textbf{41.51} & \textbf{3.41} & \textbf{+39.1\%} $[+30.1\%,+49.2\%]$ (30/32) \\
+\textbf{M4: Full LLR Tree (beam=4)} & \textbf{54.40} & \textbf{4.82} & \textbf{60.93} & \textbf{5.41} & \textbf{48.51} & \textbf{4.29} & \textbf{+53.3\%} $[+46.0\%,+61.7\%]$ (32/32) \\
+\midrule
+\multicolumn{8}{l}{\emph{Panel B: Cross-Family Zero-Draft Proof (\texttt{Llama-3.1-8B} BF16, $N{=}24$: 12 CE + 12 Low, 0\,GB extra VRAM):}} \\
+L-AR: Autoregressive (Triton GQA) & 16.26 & 1.00 & 16.22 & 1.00 & 16.30 & 1.00 & AR Baseline \\
+L-ZD0: Zero-Draft w/o Regraft & 25.49 & 1.72 & 34.35 & 2.34 & 19.90 & 1.33 & Suffix+Bank only ($1.57\times$) \\
+\textbf{L-ZD1: Zero-Draft Full (+Regraft)} & \textbf{29.24} & \textbf{1.99} & \textbf{38.82} & \textbf{2.68} & \textbf{23.06} & \textbf{1.55} & \textbf{+14.7\%} $[+12.6\%,+16.9\%]$ (24/24) \\
+\bottomrule
+\end{tabular}
+\caption{Three-regime value proof on NVIDIA L4 BF16 (generation cap 256\,tok; 10,000-resample paired bootstrap CIs vs.\ M0 in Panel A and vs.\ L-ZD0 in Panel B). In Panel A, \texttt{M1} and \texttt{M2} stay strictly inside $B{=}16$ with zero suffix lookup, isolating pure rejected-logit recycling gains on both CE ($+4.34\%$ / $+15.96\%$) and unseen low-repeat prompts ($+3.74\%$ / $+9.50\%$). In Panel B, \texttt{Llama-3.1-8B} replicates the Zero-Draft 3-way regrafting gain on 24/24 prompts ($+13.03\%$ CE, $+15.92\%$ LowRep; 56/56 combined with \texttt{Qwen3-8B}).}
+\label{tab:three_regime}
+\end{table}
 
 \subsection{Roofline Operator Fusion + Zero-Dependency Quantization (L4 8B \& Blackwell G4 32B)}
 Table~\ref{tab:roofline} decouples the three speedup denominators cleanly: (a)~end-to-end system gain vs.\ BF16 AR, (b)~speculative gain vs.\ same-precision AR, and (c)~LLR Ultra gain vs.\ same-precision EAGLE-3 Tree.
 
 \begin{table}[h]
 \centering
-\footnotesize
+\scriptsize
 \setlength{\tabcolsep}{2.8pt}
 \begin{tabular}{llrrrrrrr}
 \toprule
@@ -266,77 +296,78 @@ Model & Precision ($N{=}8$) & VRAM & $Q1/B48$ & Sp. & AR & ZD & Tree & \textbf{L
 \midrule
 \multirow{7}{*}{\shortstack[l]{\texttt{Qwen3}\\\texttt{8B}\\(L4)}}
  & BF16 + Triton GQA & 15.7G & 62.9/77.2 & CE & 14.40 & 42.20 & 41.85 & \textbf{60.21} (4.18/4.18/1.44$\times$) \\
- & Rowwise FP8 + Head & 8.9G & 42.7/48.5 & CE & 22.99 & 72.13 & 63.14 & \textbf{95.55} (6.64/4.16/1.51$\times$) \\
- & Rowwise FP8 + Head & 8.9G & 42.7/48.5 & HE & 23.10 & 47.31 & 64.00 & \textbf{85.10} (5.90/3.68/1.33$\times$) \\
+ & Rowwise FP8 + Hd & 8.9G & 42.7/48.5 & CE & 22.99 & 72.13 & 63.14 & \textbf{95.55} (6.64/4.16/1.51$\times$) \\
+ & Rowwise FP8 + Hd & 8.9G & 42.7/48.5 & HE & 23.10 & 47.31 & 64.00 & \textbf{85.10} (5.90/3.68/1.33$\times$) \\
  & W4A16 v2 + FP8 Hd & 5.7G & 22.4/45.0 & CE & 43.04 & 92.14 & 74.35 & \textbf{105.75} (7.34/2.46/1.42$\times$) \\
  & W4A16 v2 + FP8 Hd & 5.7G & 22.4/45.0 & HE & 43.14 & 56.63 & 73.64 & \textbf{92.05} (6.38/2.13/1.25$\times$) \\
- & \textbf{Fused+W4+FP8 Hd} & \textbf{5.7G} & \textbf{20.7/40.1} & \textbf{CE} & 45.79 & \textbf{97.39} & 77.09 & \textbf{112.33} (\textbf{7.80/2.45/1.46$\times$}) \\
- & \textbf{Fused+W4+FP8 Hd} & \textbf{5.7G} & \textbf{20.7/40.1} & \textbf{HE} & 47.08 & 61.17 & 74.17 & \textbf{94.96} (\textbf{6.59/2.02/1.28$\times$}) \\
+ & \textbf{Fused W4+FP8 Hd} & \textbf{5.7G} & \textbf{20.7/40.1} & \textbf{CE} & 45.79 & \textbf{97.39} & 77.09 & \textbf{112.33} (\textbf{7.80/2.45/1.46$\times$}) \\
+ & \textbf{Fused W4+FP8 Hd} & \textbf{5.7G} & \textbf{20.7/40.1} & \textbf{HE} & 47.08 & 61.17 & 74.17 & \textbf{94.96} (\textbf{6.59/2.02/1.28$\times$}) \\
 \midrule
 \multirow{4}{*}{\shortstack[l]{\texttt{Qwen3}\\\texttt{32B}\\(G4)}}
  & BF16 Fused Ops & 63.8G & 49.5/53.3 & CE & 20.20 & \textbf{63.39} & 84.71 & \textbf{111.03} (\textbf{5.50/5.50/1.31$\times$}) \\
  & BF16 Fused Ops & 63.8G & 49.5/53.3 & HE & 20.29 & 38.22 & 77.59 & \textbf{88.10} (\textbf{4.34/4.34/1.14$\times$}) \\
- & \textbf{Fused+W4+FP8 Hd} & \textbf{20.1G} & \textbf{16.2/43.5} & \textbf{CE} & 59.35 & \textbf{84.11} & 104.75 & \textbf{127.98} (\textbf{6.34/2.16/1.22$\times$}) \\
- & \textbf{Fused+W4+FP8 Hd} & \textbf{20.1G} & \textbf{16.2/43.5} & \textbf{HE} & 60.30 & 52.33 & 94.90 & \textbf{107.17} (\textbf{5.28/1.78/1.13$\times$}) \\
+ & \textbf{Fused W4+FP8 Hd} & \textbf{20.1G} & \textbf{16.2/43.5} & \textbf{CE} & 59.35 & \textbf{84.11} & 104.75 & \textbf{127.98} (\textbf{6.34/2.16/1.22$\times$}) \\
+ & \textbf{Fused W4+FP8 Hd} & \textbf{20.1G} & \textbf{16.2/43.5} & \textbf{HE} & 60.30 & 52.33 & 94.90 & \textbf{107.17} (\textbf{5.28/1.78/1.13$\times$}) \\
 \bottomrule
 \end{tabular}
-\caption{Roofline operator fusion + zero-dependency quantization across 8B (NVIDIA L4) and 32B (\texttt{Qwen3-32B} + \texttt{RedHatAI/Qwen3-32B-speculator.eagle3}, Blackwell G4; CE = Code-Edit, HE = HumanEval, 256\,tok). Parentheses report all three denominators side-by-side: vs.\ BF16 AR (14.40 / 20.20--20.29\,tok/s) / vs.\ same-precision AR / vs.\ same-precision E3-Tree. Intermediate bucket latencies $(B_{16}, B_{32})$: 8B Fused+W4 $(30.2, 34.2)\,\text{ms}$; 32B BF16 $(50.8, 52.4)\,\text{ms}$; 32B Fused+W4 $(34.5, 37.0)\,\text{ms}$. All 96 Fused+W4A16 and 32B runs audit with 0/96 errors relative to their own precision target.}
+\caption{Roofline operator fusion + zero-dependency quantization across 8B (NVIDIA L4) and 32B (\texttt{Qwen3-32B} + \texttt{RedHatAI/Qwen3-32B-speculator.eagle3}, Blackwell G4; CE = Code-Edit, HE = HumanEval, generation cap 256\,tok). Parentheses report all three denominators side-by-side: vs.\ BF16 AR (14.40 / 20.20--20.29\,tok/s) / vs.\ same-precision AR / vs.\ same-precision E3-Tree. Intermediate bucket latencies $(B_{16}, B_{32})$: 8B Fused+W4 $(30.2, 34.2)\,\text{ms}$; 32B BF16 $(50.8, 52.4)\,\text{ms}$; 32B Fused+W4 $(34.5, 37.0)\,\text{ms}$. All 96 Fused+W4A16 and 32B runs audit with 0/96 errors relative to their own precision target.}
 \label{tab:roofline}
 \end{table}
 
 Table~\ref{tab:roofline} confirms an important roofline law at 32B scale. In full BF16 ($63.81\,\text{GiB}$), verification latency is nearly flat ($Q1 = 49.45\,\text{ms} \to B48 = 53.34\,\text{ms}$, $1.08\times$ for $48\times$ tokens), enabling BF16 LLR Ultra to hit \textbf{111.03\,tok/s} ($\tau=6.44$, \textbf{+31.1\%} over E3-Tree) and Zero-Draft LLR (0\,GB extra VRAM) to hit \textbf{63.39\,tok/s} ($3.14\times$). Under Fused + Split-K W4A16 ($20.07\,\text{GiB}$, fitting a single 24\,GB GPU), Split-K GEMV accelerates $Q1$ by $3.04\times$ ($16.24\,\text{ms}$, $60.30\,\text{tok/s}$ AR) so $B16/Q1 = 2.12\times$: matching the roofline break-even condition $\tau > T(B)/T(1)$, Zero-Draft on HumanEval ($\tau=1.89 < 2.12$) runs at $52.33\,\text{tok/s}$ below W4A16 AR, whereas Zero-Draft on Code-Edit ($\tau=3.11 > 2.12$) jumps to \textbf{84.11\,tok/s}, and LLR Ultra reaches \textbf{127.98\,tok/s} ($2.16\times$ vs.\ W4A16 AR, $+22.2\%$ vs.\ W4A16 Tree) on Code-Edit and \textbf{107.17\,tok/s} ($1.78\times$ vs.\ W4A16 AR, $+12.9\%$ vs.\ Tree) on HumanEval.
 
-\subsection{Long-Context Scaling \& Fixed Filtration-Exact Stochastic Sweep (NVIDIA L4)}
+\subsection{Long-Context Scaling \& Cross-Round Filtration-Exact Stochastic Sweep (NVIDIA L4)}
 \begin{figure}[t]
 \centering
 \includegraphics[width=\textwidth]{llr_mechanics_scaling.png}
-\caption{\textbf{LLR Hardware-Algorithmic Mechanics \& Scaling.} \textbf{(A)} Blackwell SM120 LIFO shared-memory union proving universal on-chip completeness for all 16-node GDN trees ($\le 67.6\,\text{KiB} < 99\,\text{KiB}$, Proposition~\ref{prop:lifo}). \textbf{(B)} Long-context $B{=}48$ verification pass scaling on NVIDIA L4 (\texttt{Qwen3-8B} BF16, $L=512\to 8192$): LLR Triton Dynamic-KV GQA achieves $4.2\times$ flatter slope than HF Dynamic SDPA ($+13.1$ vs.\ $+54.7\,\text{ms}$), running $1.57\times$ faster than Static SDPA at $L{=}512$ and $1.52\times$ faster than Dynamic SDPA ($1.36\times$ vs.\ Static) at $L{=}8192$. \textbf{(C)} Re-verified fixed filtration-exact stochastic temperature sweep ($N{=}12$ mixed, $\text{top-}p{=}0.9$): LLR sustains $+22.5\%$ to $+27.2\%$ over Vanilla EAGLE-3 Tree across $T \in [0.0, 1.0]$.}
+\caption{\textbf{LLR Hardware-Algorithmic Mechanics \& Scaling.} \textbf{(A)} Blackwell SM120 LIFO shared-memory union proving universal on-chip completeness for all 16-node GDN trees ($\le 67.75\,\text{KiB}$ non-fused / $\le 70.00\,\text{KiB}$ fused cluster $< 99\,\text{KiB}$, Proposition~\ref{prop:lifo}). \textbf{(B)} Long-context $B{=}48$ verification pass scaling on NVIDIA L4 (\texttt{Qwen3-8B} BF16, $L=512\to 8192$): LLR Triton Dynamic-KV GQA achieves $4.2\times$ flatter slope than HF Dynamic SDPA ($+13.1$ vs.\ $+54.7\,\text{ms}$), running $1.57\times$ faster than Static SDPA at $L{=}512$ and $1.52\times$ faster than Dynamic SDPA ($1.36\times$ vs.\ Static) at $L{=}8192$. \textbf{(C)} Re-verified cross-round filtration-exact stochastic temperature sweep ($N{=}12$ mixed, $\text{top-}p{=}0.9$): LLR sustains $+24.6\%$ to $+28.5\%$ over Vanilla EAGLE-3 Tree across $T \in [0.6, 1.0]$ and $+30.8\%$ at $T{=}0.0$.}
 \label{fig:mechanics}
 \end{figure}
 
 Figure~\ref{fig:mechanics}B--C quantifies two critical deployment regimes on \texttt{Qwen3-8B} BF16 (NVIDIA L4):
 \begin{itemize}
   \item \textbf{Long-Context Scaling ($L = 512 \to 8192$, $B=48$, $8448$-slot cache)}: Static-Cache CUDA Graph HF SDPA stalls flat at $121.78\text{--}123.38\,\text{ms}$ attending across padded slots, while Dynamic-Cache Eager HF SDPA climbs from $83.20\,\text{ms}$ ($L=512$) to $107.70\,\text{ms}$ ($L=4096$) and $137.87\,\text{ms}$ ($L=8192$). LLR's Triton Dynamic-KV GQA CUDA Graph reads GPU-resident \texttt{end\_kv} to finish in $77.35\,\text{ms}$ at $L=512$ (\textbf{$1.57\times$} vs.\ Static SDPA) and rises only $+13.1\,\text{ms}$ across $16\times$ longer context to $90.45\,\text{ms}$ at $L=8192$ (\textbf{$1.52\times$} vs.\ Dynamic SDPA, \textbf{$1.36\times$} vs.\ Static SDPA).
-  \item \textbf{Fixed Filtration-Exact Stochastic Sweep ($T \in \{0.0, 0.6, 0.8, 1.0\}$, $\text{top-}p=0.9$, $N=12$ mixed, AR $= 15.81\,\text{tok/s}$)}: Re-evaluated directly on the filtration-exact Theorem~\ref{thm:lossless} implementation, Vanilla EAGLE-3 Tree drops from $42.36\,\text{tok/s}$ ($\tau=3.65$) at $T=0$ to $36.29\text{--}36.81\,\text{tok/s}$ ($\tau=3.51$) at $T \in [0.6, 1.0]$. Fixed LLR sustains $\tau=4.47\text{--}4.58$ and maintains statistically significant gains across every temperature: \textbf{+24.0\%} at $T{=}0$ ($52.54$ vs.\ $42.36$, 95\% CI $[+10.1\%, +41.0\%]$), \textbf{+22.5\%} at $T{=}0.6$ ($44.48$ vs.\ $36.31$, CI $[+10.0\%, +37.6\%]$), \textbf{+27.2\%} at $T{=}0.8$ ($46.15$ vs.\ $36.29$, CI $[+15.9\%, +41.1\%]$), and \textbf{+26.4\%} at $T{=}1.0$ ($46.51$ vs.\ $36.81$, CI $[+12.2\%, +42.9\%]$).
+  \item \textbf{Cross-Round Filtration-Exact Stochastic Sweep ($T \in \{0.0, 0.6, 0.8, 1.0\}$, $\text{top-}p=0.9$, $N=12$ mixed, AR $= 15.82\,\text{tok/s}$)}: Re-evaluated directly on the final multi-round exact Theorem~\ref{thm:lossless} implementation (fresh Target-First spine extraction + exact \texttt{torch.argmax}), Vanilla EAGLE-3 Tree runs at $41.74\,\text{tok/s}$ ($\tau=3.59$) at $T{=}0$ and $36.49\text{--}37.95\,\text{tok/s}$ ($\tau=3.56\text{--}3.61$) at $T \in [0.6, 1.0]$. Exact LLR sustains $\tau=4.51\text{--}4.84$ and achieves statistically significant gains at every temperature: \textbf{+30.75\%} at $T{=}0$ ($54.57$ vs.\ $41.74$, 95\% CI $[+19.71\%, +43.99\%]$, 12/12 wins, $3.45\times$ AR), \textbf{+24.57\%} at $T{=}0.6$ ($45.93$ vs.\ $36.87$, CI $[+12.12\%, +39.32\%]$, 10/12 wins), \textbf{+28.53\%} at $T{=}0.8$ ($46.90$ vs.\ $36.49$, CI $[+17.95\%, +41.64\%]$, 11/12 wins), and \textbf{+24.80\%} at $T{=}1.0$ ($47.36$ vs.\ $37.95$, CI $[+9.79\%, +42.13\%]$, 9/12 wins).
 \end{itemize}
 
 \subsection{Blackwell G4 96GB End-to-End Hybrid Linear-Attention Tree Verifier (SM120)}
 \begin{table}[h]
 \centering
-\footnotesize
-\setlength{\tabcolsep}{3.5pt}
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
 \begin{tabular}{lrrrrrr}
 \toprule
-\texttt{Qwen3.8-27B NVFP4} (\texttt{--spec 16}) & CE & HE & GSM & Struct & Overall (AR / Chain) & Exact \\
+Dense \texttt{Qwen3.8-27B} (\texttt{--spec 16}) & CE & HE & GSM & Str. & Overall (AR / Ch.) & Ex. \\
 \midrule
 Plain AR (\texttt{--spec 0}) & 84.57 & 84.92 & 84.92 & 84.88 & 84.82 (1.00$\times$ / ---) & 11/11 \\
-Upstream Basalt 1D Chain (ABBA) & 548.84 & 363.36 & 463.66 & 401.41 & 436.71 (5.15$\times$ / ref) & 11/11 \\
-Basalt + 1D LLR (\texttt{LLR=1}, ABBA) & 562.37 & 363.44 & 445.47 & 397.39 & 433.57 (5.13$\times$ / +1.66\%*) & 11/11 \\
-\textbf{SM120 Tree 1-Slot (ABBA)} & \textbf{584.71} & \textbf{367.99} & 458.06 & \textbf{423.14} & \textbf{447.64} (\textbf{5.28$\times$ / +2.50\%}) & \textbf{10/11} \\
-\textbf{SM120 Tree 1-Slot Wide} & \textbf{607.54} & \textbf{374.84} & \textbf{467.21} & \textbf{408.55} & \textbf{453.17} (\textbf{5.34$\times$ / +3.77\%}) & \textbf{9/11} \\
+Basalt 1D Chain (ABBA) & 548.84 & 363.36 & 463.66 & 401.41 & 436.71 (5.15$\times$ / ref) & 11/11 \\
+Basalt + 1D LLR (ABBA) & 562.37 & 363.44 & 445.47 & 397.39 & 433.57 (5.13$\times$ / +1.66\%*) & 11/11 \\
+SM120 Tree $T{\le}8$ (1-Sl.) & 449.26 & 337.51 & 395.29 & 361.20 & 383.23 (4.52$\times$ / $-$12.3\%) & \textbf{11/11} \\
+\textbf{SM120 Tree 1-Sl.\ (ABBA)} & \textbf{584.71} & \textbf{367.99} & 458.06 & \textbf{423.14} & \textbf{447.64} (\textbf{5.28$\times$ / +2.50\%}) & \textbf{10/11} \\
+\textbf{SM120 Tree 1-Sl.\ Wide} & \textbf{607.54} & \textbf{374.84} & \textbf{467.21} & \textbf{408.55} & \textbf{453.17} (\textbf{5.34$\times$ / +3.77\%}) & \textbf{9/11} \\
 \bottomrule
 \end{tabular}
-\caption{End-to-end serving evaluation inside Basalt on Blackwell G4 96\,GB (\texttt{RTX PRO 6000}, SM120, 11 prompts $\times$ 256\,tok, 4/4 Basalt CI \& 4/4 SM120 \texttt{ctest} passing). *The 1D \texttt{BASALT\_LLR=1} row was measured against its own paired ABBA OFF run ($426.49 \to 433.57$, $+1.66\%$, peaking at $+18.14\%$ on single Turn-2 prompt \texttt{code\_edit\_2}). End-to-end SM120 Tree Wide improves all 4 categories simultaneously ($+10.69\%$ Code-Edit, $+3.16\%$ HumanEval, $+0.77\%$ GSM8K, $+1.78\%$ Structured, peaking at $710.32\,\text{tok/s}$ / $+30.4\%$ on \texttt{code\_edit\_3}); $T{\le}8$ tree achieves 11/11 character-exact parity.}
+\caption{End-to-end serving evaluation inside Basalt on Blackwell G4 96\,GB (\texttt{RTX PRO 6000}, SM120, dense hybrid \texttt{Qwen3.8-27B}, 11 prompts $\times$ generation cap 256\,tok, 4/4 Basalt CI \& 4/4 SM120 \texttt{ctest} passing). *The 1D \texttt{BASALT\_LLR=1} row was measured against its own paired ABBA OFF run ($426.49 \to 433.57$, $+1.66\%$, peaking at $+18.14\%$ on Turn-2 \texttt{code\_edit\_2}). Including $T{\le}8$ directly alongside $T{=}16$ shows the exact speed--parity trade-off: $T{\le}8$ stays $11/11$ exact ($383.23\,\text{tok/s}$), whereas $T{=}16$ ABBA ($+2.50\%$, $10/11$) and Wide ($+3.77\%$, $9/11$, peaking at $710.32\,\text{tok/s}$ on \texttt{code\_edit\_3}) cross \texttt{CHUNK=32} FP16/FP32 MMA boundaries on 1--2 near-tie prompts.}
 \label{tab:basalt_g4}
 \end{table}
 
 \begin{table}[h]
 \centering
-\footnotesize
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{lrrrrrr}
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{lrrrrrl}
 \toprule
-Blackwell SM120 GDN Kernel (\texttt{Qwen3.8-27B}) & Slots & SMEM / Blk & Max Err & $\mu$s/L & 48\,L Total & Occupancy / Note \\
+GDN Kernel (\texttt{27B}) & Sl. & SMEM / Blk & Err & $\mu$s/L & 48\,L & Occupancy / Note \\
 \midrule
-Upstream Linear Cluster ($T{=}8 / 16$) & 0 & 32.2 / 42.9\,KB & Ref. & 18.2 / 28.7 & 0.88 / 1.38\,ms & 2\,blk/SM (baseline) \\
-\textbf{Fused Cluster Tree 1-Slot ($T{=}8$)} & \textbf{1} & \textbf{32,320\,B} & \textbf{0.00e+0} & \textbf{20.2} & \textbf{0.97\,ms} & \textbf{2\,blk/SM (+0.09\,ms)} \\
-\textbf{Fused Cluster Tree 1-Slot ($T{=}16$)} & \textbf{1} & \textbf{43,008\,B} & \textbf{0.00e+0} & \textbf{36.9} & \textbf{1.77\,ms} & \textbf{2\,blk/SM ($1.44\times$ vs.\ 2-sl.)} \\
-Fused Cluster Tree 2-Slot ($T{=}16$) & 2 & 55,296\,B & 0.00e+0 & 53.3 & 2.56\,ms & 1\,blk/SM (fallback) \\
-Split Star Tree 4-Br ($T{=}16$) & 1 & 40,576\,B & 0.00e+0 & 39.6 & 1.90\,ms & $1.36\times$ vs.\ 4 chains (53.9\,$\mu$s) \\
-Multi-Layer Path Commit (4-tok) & --- & 1,536\,B & 0.00e+0 & 10.2 & 0.49\,ms & Single launch over 48\,L \\
+Linear ($T{=}8/16$) & 0 & 32.2/42.9\,KB & Ref & 18.2/28.7 & 0.88/1.38\,ms & 2\,blk/SM (ref) \\
+\textbf{Fused 1-Sl ($T{=}8$)} & \textbf{1} & \textbf{32,320\,B} & \textbf{0.0} & \textbf{20.2} & \textbf{0.97\,ms} & \textbf{2\,blk/SM (+0.09)} \\
+\textbf{Fused 1-Sl ($T{=}16$)} & \textbf{1} & \textbf{43,008\,B} & \textbf{0.0} & \textbf{36.9} & \textbf{1.77\,ms} & \textbf{2\,blk/SM (1.44$\times$)} \\
+Fused 2-Sl ($T{=}16$) & 2 & 55,296\,B & 0.0 & 53.3 & 2.56\,ms & 1\,blk/SM (fbk) \\
+Split Star 4-Br & 1 & 40,704\,B & 0.0 & 39.6 & 1.90\,ms & 1.36$\times$ vs.\ 4ch \\
+Path Commit (4-tok) & --- & 1,536\,B & 0.0 & 10.2 & 0.49\,ms & 1 launch / 48\,L \\
 \bottomrule
 \end{tabular}
-\caption{Live Blackwell SM120 CUDA microbenchmark (\texttt{nvcc 13.0.88 -arch=sm\_120}, RTX PRO 6000 188 SMs, $d{=}5120, h_k{=}16, h_v{=}48, S{=}128$). Symbols: \texttt{dec\_gdn\_rec} (linear), \texttt{dec\_gdn\_rec\_tree\_fused\_dev} (fused 4-block cluster tree), \texttt{dec\_gdn\_rec\_tree} (non-cluster split star), and \texttt{gdn\_tree\_commit\_layers} (commit). Keeping $D_{\text{fork}} \le 1$ preserves 2\,blocks/SM occupancy ($43.0\,\text{KB} \le 49.5\,\text{KB}$) and cuts 48-layer tree latency by $0.79\,\text{ms}$ ($1.44\times$ vs.\ 2-slot).}
+\caption{Live Blackwell SM120 CUDA microbenchmark (\texttt{nvcc 13.0.88 -arch=sm\_120}, RTX PRO 6000 188 SMs, $d{=}5120, h_k{=}16, h_v{=}48, S{=}128$, all max error $0.00\text{e}{+}0$). Symbols: \texttt{dec\_gdn\_rec} (linear), \texttt{dec\_gdn\_rec\_tree\_fused\_dev} (fused 4-block cluster tree), \texttt{dec\_gdn\_rec\_tree} (non-cluster split star, $1.36\times$ vs.\ 4 chains at $53.9\,\mu\text{s}$), and \texttt{gdn\_tree\_commit\_layers} (commit). Keeping $D_{\text{fork}} \le 1$ preserves 2\,blocks/SM occupancy ($43.0\,\text{KB} \le 49.5\,\text{KB}$) and cuts 48-layer tree latency by $0.79\,\text{ms}$ ($1.44\times$ vs.\ 2-slot).}
 \label{tab:sm120_cuda}
 \end{table}
 
@@ -345,33 +376,40 @@ Table~\ref{tab:basalt_g4} and Table~\ref{tab:sm120_cuda} quantify both the hardw
 \section{Related Work \& Limitations}
 \begin{table}[h]
 \centering
-\footnotesize
-\setlength{\tabcolsep}{3.5pt}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
 \begin{tabular}{lccccccc}
 \toprule
-Method & Zero Retr. & Exact $T{>}0$ & Rej.\ Salvage & 3-Way Edit & Tier-2 Corpus & Triton+W4 & SM120 GDN \\
+Method & Zero-Tr. & Exact $T{>}0$ & Salvage & 3-Way & Tier-2 & Trit.+W4 & GDN Tree \\
 \midrule
 SpecInfer~\cite{miao2024specinfer} & \checkmark & \checkmark & --- & --- & --- & --- & --- \\
-Medusa~\cite{cai2024medusa} / EAGLE-3~\cite{li2025eagle3} & --- & \checkmark & --- & --- & --- & --- & --- \\
+Medusa / E3~\cite{cai2024medusa,li2025eagle3} & --- & \checkmark & --- & --- & --- & --- & --- \\
 Sequoia~\cite{chen2024sequoia} & \checkmark & \checkmark & --- & --- & --- & --- & --- \\
-PLD~\cite{saxena2023pld} / LLMA~\cite{yang2023llma} & \checkmark & --- & --- & --- & Partial & --- & --- \\
-REST~\cite{he2024rest} & \checkmark & \checkmark & --- & --- & Datastore & --- & --- \\
-SuffixDecoding~\cite{oliaro2024suffixdecoding} & \checkmark & --- & --- & --- & Cross-req & --- & --- \\
-Token Recycling~\cite{luo2025tokenrecycling} & \checkmark & --- & Adj.\ matrix & --- & --- & --- & --- \\
-\textbf{LLR (Ours)} & \textbf{\checkmark} & \textbf{\checkmark} & \textbf{Spines+Bank} & \textbf{\checkmark} & \textbf{\checkmark} & \textbf{\checkmark} & \textbf{\checkmark} \\
+PLD / LLMA~\cite{saxena2023pld,yang2023llma} & \checkmark & --- & --- & --- & Part. & --- & --- \\
+REST~\cite{he2024rest} & \checkmark & \checkmark & --- & --- & Store & --- & --- \\
+SuffixDec.~\cite{oliaro2024suffixdecoding} & \checkmark & --- & --- & --- & X-req & --- & --- \\
+Tok.\ Recyc.~\cite{luo2025tokenrecycling} & \checkmark & --- & Adj. & --- & --- & --- & --- \\
+ReTrace~\cite{lin2026retrace} & --- & \checkmark & Traj. & --- & --- & --- & --- \\
+Carryover~\cite{koo2026carryover} & --- & \checkmark & State & --- & --- & --- & --- \\
+Bole / TreeWY~\cite{wang2026bole,ghantasala2026treewy} & \checkmark & \checkmark & --- & --- & --- & --- & Fact./WY \\
+\textbf{LLR (Ours)} & \textbf{\checkmark} & \textbf{\checkmark} & \textbf{Sp.+Bk.} & \textbf{\checkmark} & \textbf{\checkmark} & \textbf{\checkmark} & \textbf{LIFO} \\
 \bottomrule
 \end{tabular}
-\caption{Capability comparison of LLR against representative speculative decoding and retrieval-drafting frameworks.}
+\caption{Capability comparison of LLR against representative speculative decoding, rejected-branch recycling, retrieval-drafting, and hybrid-model tree verification frameworks.}
 \label{tab:related}
 \end{table}
 
 \paragraph{Related Work.}
-LLR builds orthogonally on speculative decoding~\cite{leviathan2023fast,chen2023accelerating}, tree verification~\cite{miao2024specinfer,cai2024medusa,chen2024sequoia}, hidden-state drafters~\cite{li2024eagle2,li2025eagle3}, prompt/history lookup~\cite{saxena2023pld,yang2023llma,fu2024lookahead}, retrieval-based drafting (\textbf{REST}~\cite{he2024rest}, which builds candidate tries from a static external datastore), cross-request suffix trees (\textbf{SuffixDecoding}~\cite{oliaro2024suffixdecoding}, which maintains prompt/output suffix trees across agentic workflows), and rejected-token recycling~\cite{luo2025tokenrecycling}. Compared to REST and SuffixDecoding, LLR fuses a persistent two-tier suffix index with an online 3-gram target transition bank harvested for free from both accepted and rejected verification rows (adding $+4.04\%$ overall and $+6.59\%$ on Code-Edit over a matched-budget SuffixDecoding-style baseline in Table~\ref{tab:paired_ablation}), adds three-way counterfactual spine regrafting ($+12.03\%$ in zero-draft mode) with filtration-exact $T>0$ verification, co-designs Triton Dynamic-KV GQA + Split-K W4A16, and extends tree verification natively to SM120 Gated-DeltaNet recurrences.
+LLR builds orthogonally on speculative decoding~\cite{leviathan2023fast,chen2023accelerating}, tree verification~\cite{miao2024specinfer,cai2024medusa,chen2024sequoia}, hidden-state drafters~\cite{li2024eagle2,li2025eagle3}, prompt/history lookup~\cite{saxena2023pld,yang2023llma,fu2024lookahead}, retrieval-based drafting (\textbf{REST}~\cite{he2024rest}, static external datastore), and cross-request suffix trees (\textbf{SuffixDecoding}~\cite{oliaro2024suffixdecoding}). Two clusters of contemporary work are closest to our core axes:
+\begin{itemize}
+  \item \textbf{Recycling rejected target computation:} \textbf{Token Recycling}~\cite{luo2025tokenrecycling} stores an adjacency matrix of top-$k$ target predictions from verification steps without retraining, focusing on greedy tree construction; \textbf{ReTrace}~\cite{lin2026retrace} conditions a trained drafter on rejected verification trajectories via gated residual fusion; and \textbf{Carryover Drafting}~\cite{koo2026carryover} recycles rejected hidden states across rounds through a learned parallel draft-verify-draft training objective. Unlike ReTrace and Carryover Drafting, LLR requires \emph{zero drafter training} and operates purely on verification-time target logits; unlike Token Recycling, LLR combines 3-gram target transitions with three-way edit-aligned counterfactual spines (\textsc{Sub}/\textsc{Ins}/\textsc{Del}) and proves multi-round filtration-exact $T{>}0$ preservation (Theorem~\ref{thm:lossless}).
+  \item \textbf{Hybrid linear-attention tree verification:} \textbf{Bole / Twig}~\cite{wang2026bole} factorizes speculative trees for parallel hybrid-attention verification inside SGLang, and \textbf{TreeWY}~\cite{ghantasala2026treewy} formulates tree-structured Gated-DeltaNet updates via WY representations and triangular solves. LLR takes a complementary hardware-first approach tailored to small serving windows ($T \le 16$) on Blackwell SM120: a fused 4-block cluster DFS kernel whose Heavy-Child-Last LIFO shared-memory union fits \emph{every} 16-node tree strictly on chip ($\le 71{,}680\,\text{B} < 101{,}376\,\text{B}$, zero HBM checkpoint writes) and keeps 2\,blocks/SM occupancy at $D_{\text{fork}} \le 1$ ($36.9\,\mu\text{s/layer}$). Direct same-engine head-to-head benchmarking against Bole/Twig and TreeWY at larger $T \ge 32$ windows is an important next step.
+\end{itemize}
 
 \paragraph{Limitations \& Future Work.}
-First, our end-to-end GPU benchmarks evaluate single-stream interactive latency ($B=1$); while LLR includes reference integration plugins and adapters for vLLM V1 (\texttt{VLLMSpecDecodeLLRPlugin}), SGLang (\texttt{SGLangLLRAdapter}), and an OpenAI-compatible local server (\texttt{llr-serve}), high-concurrency continuous-batching serving ($B \ge 16$) remains future evaluation. Second, our end-to-end SM120 Basalt tree verifier currently caps verification windows at $T \le 16$ in greedy single-session mode; scaling the fused cluster kernel and tree-masked GQA graphs to $T = 32$ and adding stochastic residual sampling inside Basalt are natural next steps.
+First, our end-to-end GPU benchmarks evaluate single-stream interactive latency ($B=1$); while LLR includes reference integration plugins and adapters for vLLM V1 (\texttt{VLLMSpecDecodeLLRPlugin}), SGLang (\texttt{SGLangLLRAdapter}), and an OpenAI-compatible local server (\texttt{llr-serve}), high-concurrency continuous-batching serving ($B \ge 16$) remains future evaluation. Second, our end-to-end SM120 Basalt tree verifier currently caps verification windows at $T \le 16$ in greedy single-session mode (and our Strata \texttt{v0.2.23} 1D plugin on \texttt{125B IQ1\_M} yielded modest 1D deltas, $228.59 \to 229.17 / 232.33\,\text{tok/s}$ with external corpus, because Strata already combines 4-token MTP with a built-in suffix drafter); scaling the fused SM120 cluster kernel and tree-masked GQA graphs to $T = 32$, adding stochastic residual sampling inside Basalt, and benchmarking directly against official SuffixDecoding, Bole/Twig, and TreeWY implementations remain key future directions.
 
-\begin{thebibliography}{12}
+\begin{thebibliography}{17}
 \bibitem{leviathan2023fast} Y.~Leviathan, M.~Kalman, and Y.~Matias. Fast Inference from Transformers via Speculative Decoding. \emph{ICML}, 2023.
 \bibitem{chen2023accelerating} C.~Chen et al. Accelerating Large Language Model Decoding with Speculative Sampling. \emph{arXiv:2302.01318}, 2023.
 \bibitem{miao2024specinfer} X.~Miao et al. SpecInfer: Accelerating Generative LLM Serving with Speculative Inference and Token Tree Verification. \emph{ASPLOS}, 2024.
@@ -385,6 +423,10 @@ First, our end-to-end GPU benchmarks evaluate single-stream interactive latency 
 \bibitem{he2024rest} Z.~He et al. REST: Retrieval-Based Speculative Decoding. \emph{NAACL}, 2024.
 \bibitem{oliaro2024suffixdecoding} G.~Oliaro, Z.~Jia, D.~Campos, and A.~Qiao. SuffixDecoding: A Model-Free Approach to Speeding Up Large Language Model Inference. \emph{arXiv:2411.04975}, 2024.
 \bibitem{luo2025tokenrecycling} X.~Luo et al. Turning Trash into Treasure: Accelerating Inference of Large Language Models with Token Recycling. \emph{ACL}, 2025.
+\bibitem{lin2026retrace} L.~Lin, Z.~Zeng, S.~Peng, S.~Liu, and R.~Ji. ReTrace: Rejected-Trajectory Conditioning for Speculative Decoding. \emph{arXiv:2608.29748}, 2026.
+\bibitem{koo2026carryover} J.~Koo, S.~Woo, J.~Kil, J.~Lee, S.~Lee, K.~Jung, and M.~Kim. Carryover Drafting: Recycling Rejected States for Speculative Decoding. \emph{arXiv:2609.14717}, 2026.
+\bibitem{wang2026bole} L.~Wang et al. Bole: Efficient Tree Speculation for Hybrid-Attention Language Models (Twig). \emph{arXiv:2608.01651}, 2026.
+\bibitem{ghantasala2026treewy} S.~M.~Ghantasala. TreeWY: Speculative Verification for Gated DeltaNet Hybrids. \emph{arXiv:2608.20961}, 2026.
 \end{thebibliography}
 
 \clearpage
@@ -404,26 +446,27 @@ For any rooted tree $\mathcal{T}$ and node $u \in \mathcal{T}$, let $w(u) \ge 1$
   \]
   Since $w(c_i) \le w(c_m)$ and $w(c_i) + w(c_m) \le w(u)$, every non-final child satisfies $w(c_i) \le \lfloor w(u)/2 \rfloor$. By the inductive hypothesis, $D(c_m) \le \lfloor \log_2 w(u) \rfloor$ and $1 + D(c_i) \le 1 + \lfloor \log_2(w(u)/2) \rfloor = \lfloor \log_2 w(u) \rfloor$.
 \end{itemize}
-In \texttt{RecTreeSmem<20,16>} (Qwen3.8-27B geometry, $S{=}128$, 32 columns/block, FP32 state), the fixed header occupies $20{,}096\,\text{B}$ and each checkpoint slot occupies $16{,}384\,\text{B}$ unioned with \texttt{wab} ($20{,}480\,\text{B}$). For any 16-node tree ($L \le 15$), $D_{\text{fork}} \le \lfloor \log_2 15 \rfloor = 3$, yielding at most $69{,}248\,\text{B}$ ($67.625\,\text{KiB} < 101{,}376\,\text{B}$ SM120 opt-in limit). Randomized + worst-case stress verification (\texttt{test\_sm120\_heavy\_child\_last\_lifo\_bound}) confirms 0 slot clobbers and $D_{\text{fork}} \le 3$ across 20,001 16-node trees (1 worst-case height-3 complete binary tree achieving $D_{\text{fork}}=3$ + 20,000 random trees). \hfill $\square$
+In \texttt{RecTreeSmem<20,16>} (dense \texttt{Qwen3.8-27B} geometry, $S{=}128$, 32 columns/block, FP32 state), the fixed header occupies $20{,}224\,\text{B}$ (including $128\,\text{B}$ for \texttt{parent[16]} and \texttt{fork\_slot[16]}) and each checkpoint slot occupies $16{,}384\,\text{B}$ unioned with \texttt{wab} ($20{,}480\,\text{B}$); in the fused 4-block cluster kernel \texttt{RecTreeClusterSmem<20,16>}, the header occupies $22{,}528\,\text{B}$. For any 16-node tree ($L \le 15$), $D_{\text{fork}} \le \lfloor \log_2 15 \rfloor = 3$, yielding at most $69{,}376\,\text{B}$ ($67.75\,\text{KiB}$, non-fused) and $71{,}680\,\text{B}$ ($70.00\,\text{KiB}$, fused cluster)---both strictly below Blackwell SM120's $101{,}376\,\text{B}$ ($99\,\text{KiB}$) opt-in limit. Randomized + worst-case stress verification (\texttt{test\_sm120\_heavy\_child\_last\_lifo\_bound}) confirms 0 slot clobbers and $D_{\text{fork}} \le 3$ across 20,001 16-node trees (1 worst-case height-3 complete binary tree achieving $D_{\text{fork}}=3$ + 20,000 random trees). In active serving inside Basalt, the planner targets $D_{\text{fork}} \le 1$ ($43{,}008\,\text{B}$, 2\,blocks/SM) and CUDA-Graph capture instantiates up to $D_{\text{fork}} \le 2$ ($55{,}296\,\text{B}$, 1\,block/SM). \hfill $\square$
 
-\paragraph{Complete Filtration Proof of Theorem~\ref{thm:lossless} \& \texttt{SparseMappedProbs} Complexity.}
+\paragraph{Complete Multi-Round Filtration Proof of Theorem~\ref{thm:lossless} \& \texttt{SparseMappedProbs} Complexity.}
 Let $M_u$ be the ordered list of proposals attached to node $u$ in $\mathcal{T}_t$. At step $t$ ($T > 0$):
 \begin{enumerate}
+  \item \emph{Cross-round independence via fresh Target-First extraction:} Suppose in round $t{-}1$ a stochastic draw $W$ was sampled under a rejected subtree and subsequently exposed when \textsc{Ins}$(W)$ and \textsc{Sub}$(W)$ collided on the same child in round $t$. If the counterfactual extractor re-ran rejection sampling against that child using $W$'s original proposal distribution $q$, the extracted token would be deterministic given $\mathcal{H}_{t+1}$ yet mislabeled with $q$, distorting round $t{+}1$'s residual update (our CE3 counterexample, where an unfixed extractor biased a uniform $(1/3,1/3,1/3)$ target to $(1/3, 1/6, 1/2)$). By drawing each spine step $w_j \sim p_{\text{cf},j}$ afresh via independent Target-First sampling in \texttt{CounterfactualSpineExtractor.\_extract\_from\_node} and following $\texttt{children\_by\_token.get}(w_j)$ without inspecting prior-round proposal metadata, the conditional law satisfies $P(w_j = x \mid \mathcal{H}_{t+1}, w_{<j}) = p_{\text{cf},j}(x)$ identically across arbitrarily many rounds.
   \item \emph{Deterministic prefix invariance:} Phase 1 inserts all $\mathcal{H}_t$-measurable point-mass edges (\texttt{suffix}, \texttt{bank}, and \textsc{Ins} root $0 \to v$). For any deterministic edge $c$, \texttt{sequential\_rejection\_step} accepts $c$ with probability $p_{\text{res}}(c)$ and sets $p_{\text{res}}'(c)=0$, renormalizing the complement; hence $P(\text{emit } y) = p_{\text{res}}(c)\mathbf{1}[y{=}c] + (1 - p_{\text{res}}(c)) p_{\text{res}}'(y) = p_{\text{res}}(y)$ identically.
   \item \emph{Eliminating saturated-budget collision bias:} Suppose a stochastic draw $X_m \sim q_m$ arrives after earlier nodes have consumed $k$ virtual slots. Because \texttt{DraftTree.add\_child} checks $\texttt{virtual\_nodes} < B_{\max}$ \emph{before} inspecting $X_m$ and increments $\texttt{virtual\_nodes} \leftarrow \texttt{virtual\_nodes} + 1$ unconditionally whether or not $X_m$ collides with an existing child, two subtle leaks are prevented simultaneously: (a)~when $\texttt{virtual\_nodes} = B_{\max}$ (e.g.\ a 15-token suffix chain filling $B_{\max}=16$), $X_m$ is dropped unconditionally rather than surviving only on collision; (b)~when $X_m$ collides at $\texttt{virtual\_nodes} < B_{\max}$, downstream budgets do not gain an extra free slot conditional on collision.
-  \item \emph{Multi-step spine \& cross-branch independence:} Disabling spine-conditioned \texttt{EditGate} bypass, \texttt{enable\_hybrid\_half\_draft}, and value-dependent DP pruning at $T > 0$ makes $\mathcal{T}_{\text{draft}}$ strictly independent of the counterfactual spine $\mathcal{P}$ given $\mathcal{H}_t$. Inserting $\mathcal{T}_{\text{draft}}$ in strict BFS order guarantees every depth-$d$ draft draw precedes all depth-$(d+1)$ descendants. Interleaving $\mathcal{P}$ step-by-step ($j=0,1,\dots$: $\textsc{Sub}_j \to \textsc{InsTail}_j \to \textsc{Del}_j$ for $j \ge 1$) guarantees that random spine length $|\mathcal{P}|$ (which depends on whether $w_j$ matched a child in $\mathcal{T}_{t-1}$) never alters virtual budgets available to step-$j$ proposals---including $\textsc{InsTail}_0$ under $v$ and $\textsc{Del}_1$ at root---and places $\textsc{Sub}_0(w_1)$ strictly ahead of $\textsc{Del}_1(w_2)$ at root. Thus every stochastic edge tested at $u$ satisfies $X_{u,m} \mid (\mathcal{F}_{u,m-1}, I_{u,m}=1) \sim q_{u,m}$, completing the proof. \hfill $\square$
+  \item \emph{Multi-step spine \& cross-branch independence:} Disabling spine-conditioned \texttt{EditGate} bypass, \texttt{enable\_hybrid\_half\_draft}, and value-dependent DP pruning at $T > 0$ makes $\mathcal{T}_{\text{draft}}$ strictly independent of the counterfactual spine $\mathcal{P}$ given $\mathcal{H}_t$. Inserting $\mathcal{T}_{\text{draft}}$ in strict BFS order guarantees every depth-$d$ draft draw precedes all depth-$(d+1)$ descendants. Interleaving $\mathcal{P}$ step-by-step ($j=0,1,\dots$: $\textsc{Sub}_j \to \textsc{InsTail}_j \to \textsc{Del}_j$ for $j \ge 1$) guarantees that random spine length $|\mathcal{P}|$ never alters virtual budgets available to step-$j$ proposals---including $\textsc{InsTail}_0$ under $v$ and $\textsc{Del}_1$ at root---and places $\textsc{Sub}_0(w_1)$ strictly ahead of $\textsc{Del}_1(w_2)$ at root. Thus every stochastic edge tested at $u$ satisfies $X_{u,m} \mid (\mathcal{F}_{u,m-1}, I_{u,m}=1) \sim q_{u,m}$, completing the proof. \hfill $\square$
 \end{enumerate}
 For EAGLE-3 drafters whose reduced vocabulary $V_d = 32{,}000$ maps injectively into target vocabulary $V = 151{,}936$ via offset table \texttt{d2t}, \texttt{SparseMappedProbs} stores each drafted proposal distribution in $O(V_d)$ memory (avoiding $O(B \cdot V)$ dense proposal tensors across $B \le 48$ tree nodes), while exact normalized residual resampling during verification clones and updates the target probability vector in $O(V + V_d)$ time with $O(V)$ scratch buffer, matching dense verification bit-for-bit.
 
-\section{Reproducible Statistical Losslessness Audit \& \texttt{EventEmitter\_7} FP32 Diagnostic}
+\section{Reproducible Statistical Losslessness Audit \& Greedy Diagnostic}
 \label{app:audit}
 
-Table~\ref{tab:chi2} reports exact Pearson $\chi^2$ goodness-of-fit statistics generated directly by \texttt{python scripts/run\_chi2\_audit.py --trials 5000 --seed 20261129 --max-nodes 6} (archived with full observed/expected arrays in \texttt{outputs\_l4\_paper/appendix\_chi2\_repro.json}). Both tight-budget counterexamples ($B_{\max}=2$ \textsc{Sub}/\textsc{Ins} and $B_{\max}=16$ saturated suffix chain, 10,000 trials each) and all 6 sampling regimes $\times$ 5,000 trials under saturated $B_{\max}=6$ pass cleanly ($p \in [0.125, 0.766]$, $\text{TVD} \in [0.0093, 0.0160]$), alongside multi-step joint-distribution tests matched against a Target-First reference verifier in \texttt{tests/test\_sampling\_exactness.py}.
+Table~\ref{tab:chi2} reports exact Pearson $\chi^2$ goodness-of-fit statistics generated directly by \texttt{python scripts/run\_chi2\_audit.py --trials 5000 --seed 20261129 --max-nodes 10} (archived with full observed/expected and per-lineage entry/acceptance arrays in \texttt{outputs\_l4\_paper/appendix\_chi2\_repro.json}). All three counterexamples---CE1 ($B_{\max}=2$ \textsc{Sub}/\textsc{Ins}), CE2 ($B_{\max}=16$ saturated suffix chain), and CE3 (3-round end-to-end \texttt{LLREngine.generate} with cross-round \textsc{Ins}/\textsc{Sub} collision under both unfiltered and finite-logit $-20$/$\text{top-}p{=}0.99$ targets, 10,000 trials each, 20,000 graft attempts, 1,659 \textsc{Sub} and 5,925 \textsc{Ins} acceptances)---and all 6 sampling regimes $\times$ 5,000 trials (with every one of the six sources \texttt{suffix}, \texttt{bank}, \texttt{ins}, \texttt{sub}, \texttt{del}, \texttt{draft} provably entering and getting accepted inside the verified trees) pass cleanly ($p \in [0.125, 0.779]$, $\text{TVD} \le 0.0165$). Separately, \texttt{test\_greedy\_exact\_tie\_matches\_ar\_argmax} verifies exact smallest-index \texttt{torch.argmax} tie-break parity against \texttt{StandardARDecoder} across FP32 and BF16 with and without the 3-gram bank.
 
 \begin{table}[h]
 \centering
-\footnotesize
-\setlength{\tabcolsep}{3.5pt}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
 \begin{tabular}{lrrrrrl}
 \toprule
 Audit Regime (Seed \texttt{20261129}) & $N$ & $\text{df}$ & $\chi^2$ & $p$ & TVD & Obs.\ vs.\ Exp.\ (top bins) \\
@@ -432,41 +475,43 @@ CE1: $B_{\max}{=}2$ (\textsc{Sub} vs.\ \textsc{Ins}) & 10k & 1 & 2.12 & 0.146 & 
 CE1 Control: $B_{\max}{=}3$ & 10k & 1 & 1.18 & 0.278 & .0047 & $[2547, 7453]$ vs.\ $[2500, 7500]$ \\
 CE2: $B_{\max}{=}16$ (Suffix full) & 10k & 2 & 4.16 & 0.125 & .0091 & $[3353, 3405, 3242]$ vs.\ $[3333]^3$ \\
 CE2 Control: $B_{\max}{=}32$ & 10k & 2 & 2.72 & 0.257 & .0076 & $[3311, 3280, 3409]$ vs.\ $[3333]^3$ \\
+CE3: 3-Rd End-to-End (unfilt.) & 10k & 2 & 1.46 & 0.481 & .0055 & $[3388, 3320, 3292]$ vs.\ $[3333]^3$ \\
+CE3: 3-Rd Finite ($\text{top-}p{=}0.99$) & 10k & 2 & 1.46 & 0.481 & .0055 & $[3388, 3320, 3292]$ vs.\ $[3333]^3$ \\
 \midrule
-$T{=}0.6$ (unfiltered, $B{=}6$) & 5k & 9 & 9.23 & 0.416 & .0103 & $[2204,1121,671]$ vs.\ $[2183,1121,680]$ \\
-$T{=}0.7 + \text{min-}p{=}0.05$ ($B{=}6$) & 5k & 6 & 3.33 & 0.766 & .0107 & $[1954,1145,742]$ vs.\ $[2003,1131,737]$ \\
-$T{=}0.8 + \text{top-}p{=}0.90$ ($B{=}6$) & 5k & 5 & 4.34 & 0.501 & .0128 & $[1912,1111,769]$ vs.\ $[1892,1148,789]$ \\
-$T{=}0.9 + \text{top-}p{=}0.85$ ($B{=}6$) & 5k & 5 & 4.10 & 0.535 & .0126 & $[1746,1086,839]$ vs.\ $[1764,1131,810]$ \\
-$T{=}1.0 + \text{top-}k{=}6$ ($B{=}6$) & 5k & 5 & 2.74 & 0.741 & .0093 & $[1685,1137,824]$ vs.\ $[1662,1114,825]$ \\
-$T{=}1.0$ (full vocab, $B{=}6$) & 5k & 9 & 11.27 & 0.257 & .0160 & $[1468,1033,740]$ vs.\ $[1465,982,728]$ \\
+$T{=}0.6$ (unfiltered, $B{=}10$) & 5k & 9 & 7.71 & 0.564 & .0124 & $[233,964,613,332,1902]$ (all 6 acc.) \\
+$T{=}0.7 + \text{min-}p{=}0.05$ ($B{=}10$) & 5k & 7 & 7.51 & 0.377 & .0125 & $[262,964,640,402,1693]$ (all 6 acc.) \\
+$T{=}0.8 + \text{top-}p{=}0.90$ ($B{=}10$) & 5k & 6 & 5.79 & 0.447 & .0117 & $[307,940,668,463,1591]$ (all 6 acc.) \\
+$T{=}0.9 + \text{top-}p{=}0.85$ ($B{=}10$) & 5k & 5 & 2.49 & 0.779 & .0091 & $[360,1024,738,524,1581]$ (all 6 acc.) \\
+$T{=}1.0 + \text{top-}k{=}6$ ($B{=}10$) & 5k & 5 & 3.13 & 0.680 & .0080 & $[406,1020,737,511,1503]$ (all 6 acc.) \\
+$T{=}1.0$ (full vocab, $B{=}10$) & 5k & 9 & 8.65 & 0.471 & .0165 & $[370,878,631,432,1300]$ (all 6 acc.) \\
 \bottomrule
 \end{tabular}
-\caption{Reproducible statistical losslessness audit (\texttt{scripts/run\_chi2\_audit.py}) verifying Theorem~\ref{thm:lossless} on both saturated-budget counterexamples (10,000 trials each) and all 6 sampling regimes $\times$ 5,000 trials (30,000 total) under saturated $B_{\max}{=}6$ with full multi-source pipeline (\texttt{suffix + bank + ins + sub + del + draft + dp\_optimizer}). Complete per-bin counts are stored in \texttt{outputs\_l4\_paper/appendix\_chi2\_repro.json}.}
+\caption{Reproducible statistical losslessness audit (\texttt{scripts/run\_chi2\_audit.py}) verifying Theorem~\ref{thm:lossless} on all three counterexamples (10,000 trials each; CE3 compares end-to-end \texttt{LLREngine.generate} directly against \texttt{StandardARDecoder.generate}, AR $p{=}0.243$) and all 6 sampling regimes $\times$ 5,000 trials (30,000 total) under $B_{\max}{=}10$ with all 6 sources (\texttt{suffix}, \texttt{bank}, \texttt{ins}, \texttt{sub}, \texttt{del}, \texttt{draft}) provably entering and accepted ($\ge 132$ acceptances per source per regime). Full per-bin and per-lineage arrays are stored in \texttt{outputs\_l4\_paper/appendix\_chi2\_repro.json}.}
 \label{tab:chi2}
 \end{table}
 
-\paragraph{BF16 Greedy Divergence Breakdown \& Exact IEEE-754 FP32 Resolution of \texttt{EventEmitter\_7} Pos.\ 184.}
-Across all 248 greedy BF16 evaluations in Table~\ref{tab:main_l4}, LLR matched $Q{=}1$ AR bit-for-bit over all 256 tokens on 68/248 prompts (27.4\%; \texttt{Qwen3-8B}: 21/88, \texttt{Llama-3.1-8B}: 29/88, \texttt{Qwen2.5-7B}: 18/72), diverged at a BF16 near-tie ($\text{gap} \le 0.5$) on 179/248 prompts (72.2\%, virtually identical to Vanilla EAGLE-3 Tree's rate), and recorded only 1/248 site with BF16 prefill gap $> 0.5$: \texttt{Qwen3-8B} \texttt{CodeEdit/EventEmitter\_7} position 184 (following \texttt{self.off(event,}), where step-by-step AR emitted token \texttt{13261} (\texttt{' wrapper'}) while all four speculative methods emitted \texttt{4822} (\texttt{' callback'}). Table~\ref{tab:event_emitter} evaluates that exact prefix across six BF16 forward paths and a pure IEEE-754 FP32 reference: at logit magnitude $52.0$, one BF16 ULP equals $0.25$, the two candidates sit within $0\text{--}1$ BF16 ULP across $Q{=}1$ and $Q{=}48$ decode paths, and the \textbf{exact IEEE-754 FP32 reference selects \texttt{4822 (' callback')} ($52.2875$ vs.\ $51.9228$, margin $-0.3648 < 0.5$)}, confirming that LLR matched true FP32 greedy decoding while step-by-step BF16 AR drifted by 1 BF16 ULP over 184 decode steps.
+\paragraph{BF16 Greedy Divergence Breakdown \& Local IEEE-754 FP32 Check on \texttt{EventEmitter\_7} Pos.\ 184.}
+We distinguish two separate mechanisms in greedy parity: (1)~\emph{exact-tie argmax determinism} given identical logits, which is strictly guaranteed by unifying \texttt{HFModelBackend} on \texttt{torch.argmax} rather than \texttt{torch.topk[:, 0]} (verified in \texttt{test\_greedy\_exact\_tie\_matches\_ar\_argmax} across FP32 and BF16); and (2)~\emph{BF16 GEMM/attention tiling rounding} between $Q{=}1$ autoregressive passes and $Q{=}B$ tree verification passes. Across all 248 greedy BF16 evaluations in Table~\ref{tab:main_l4}, LLR matched $Q{=}1$ AR bit-for-bit over the entire sequence on 68/248 prompts (27.4\%; \texttt{Qwen3-8B}: 21/88, \texttt{Llama-3.1-8B}: 29/88, \texttt{Qwen2.5-7B}: 18/72), diverged at a BF16 near-tie ($\text{gap} \le 0.5$) on 179/248 prompts (72.2\%, comparable to Vanilla EAGLE-3 Tree), and recorded 1/248 site with BF16 prefill gap $> 0.5$: \texttt{Qwen3-8B} \texttt{CodeEdit/EventEmitter\_7} position 184 (following \texttt{self.off(event,}), where step-by-step AR emitted \texttt{13261} (\texttt{' wrapper'}) while all four speculative methods emitted \texttt{4822} (\texttt{' callback'}). Table~\ref{tab:event_emitter} evaluates that exact prefix across six BF16 forward paths and an IEEE-754 FP32 CPU reference: at logit magnitude $52.0$ (1 BF16 ULP $= 0.25$), the FP32 reference selects \texttt{4822 (' callback')} ($52.2875$ vs.\ $51.9228$, margin $-0.3648 < 0.5$), resolving this specific site locally without claiming to diagnose the remaining 179 BF16 near-tie prompts individually.
 
 \begin{table}[h]
 \centering
-\footnotesize
-\setlength{\tabcolsep}{4.5pt}
+\scriptsize
+\setlength{\tabcolsep}{2.8pt}
 \begin{tabular}{llrrr}
 \toprule
-Forward Path (\texttt{Qwen3-8B}, \texttt{EventEmitter\_7} pos.\ 184) & Argmax Token & $z[\texttt{' wrapper'}]$ & $z[\texttt{' callback'}]$ & $\Delta$ (AR $-$ Spec) \\
+Forward Path (pos.\ 184) & Argmax Token & $z[\texttt{'wrap'}]$ & $z[\texttt{'call'}]$ & $\Delta$ (AR$-$Spec) \\
 \midrule
-BF16 Step-by-Step $Q{=}1$ AR (SDPA, 184 steps) & \texttt{13261 (' wrapper')} & 52.0000 & 51.7500 & $+0.2500$ (1 ULP) \\
-BF16 Prefill $[:183]$ + $Q{=}1$ Step (SDPA) & \texttt{4822 (' callback')} & 52.0000 & 52.2500 & $-0.2500$ (1 ULP) \\
-BF16 Prefill $[:183]$ + $Q{=}1$ Step (Triton) & \texttt{13261 (' wrapper')} & 52.0000 & 52.0000 & $0.0000$ (exact tie) \\
-BF16 $Q{=}48$ Tree Root (SDPA \& Triton) & \texttt{4822 (' callback')} & 52.0000 & 52.2500 & $-0.2500$ (1 ULP) \\
-BF16 $Q{=}48$ Tree Depth-3 (Triton / SDPA) & \texttt{13261 (' wrapper')} & 52.00 / 52.25 & 52.00 / 52.00 & $0.00 / +0.25$ \\
-BF16 Full Prefill (SDPA, prior audit path) & \texttt{4822 (' callback')} & 51.7500 & 52.7500 & $-1.0000$ (4 ULPs) \\
+Step $Q{=}1$ AR (SDPA, 184) & \texttt{13261 ('wrapper')} & 52.00 & 51.75 & $+0.25$ (1 ULP) \\
+Prefill $[:183]{+}Q1$ (SDPA) & \texttt{4822 ('callback')} & 52.00 & 52.25 & $-0.25$ (1 ULP) \\
+Prefill $[:183]{+}Q1$ (Trit.) & \texttt{13261 ('wrapper')} & 52.00 & 52.00 & $0.00$ (tie) \\
+$Q{=}48$ Tree Root (SDPA/Tr.) & \texttt{4822 ('callback')} & 52.00 & 52.25 & $-0.25$ (1 ULP) \\
+$Q{=}48$ Depth-3 (Tr./SDPA) & \texttt{13261 ('wrapper')} & 52.0/52.25 & 52.0/52.0 & $0.0/+0.25$ \\
+Full Prefill (SDPA audit) & \texttt{4822 ('callback')} & 51.75 & 52.75 & $-1.00$ (4 ULP) \\
 \midrule
-\textbf{IEEE-754 FP32 Exact Reference (CPU)} & \textbf{\texttt{4822 (' callback')}} & \textbf{51.9228} & \textbf{52.2875} & \textbf{$-0.3648$} \\
+\textbf{IEEE-754 FP32 Ref.\ (CPU)} & \textbf{\texttt{4822 ('callback')}} & \textbf{51.923} & \textbf{52.288} & \textbf{$-0.365$} \\
 \bottomrule
 \end{tabular}
-\caption{Exact logit diagnostic at \texttt{Qwen3-8B} \texttt{CodeEdit/EventEmitter\_7} position 184 (\texttt{outputs\_l4\_paper/l4\_fp32\_and\_c1b\_results.json}). True FP32 ground truth favors \texttt{' callback'} (matching LLR and all speculative baselines) by $0.3648$; the original gap $= 1.0$ resulted from 4-ULP BF16 quantization during full-sequence prefill at magnitude $52.0$ ($1\,\text{ULP} = 0.25$).}
+\caption{Local logit diagnostic at \texttt{Qwen3-8B} \texttt{CodeEdit/EventEmitter\_7} position 184 (\texttt{outputs\_l4\_paper/l4\_fp32\_and\_c1b\_results.json}). At this prefix, IEEE-754 FP32 favors \texttt{' callback'} (matching LLR) by $0.3648$; this single-prefix check resolves pos.\ 184 locally and does not diagnose the other 179 BF16 near-tie sites.}
 \label{tab:event_emitter}
 \end{table}
 
@@ -475,20 +520,20 @@ BF16 Full Prefill (SDPA, prior audit path) & \texttt{4822 (' callback')} & 51.75
 
 \begin{table}[h]
 \centering
-\footnotesize
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{p{1.35in}p{2.55in}p{2.1in}}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{p{1.2in}p{2.75in}p{2.05in}}
 \toprule
 Component & Exact Configuration & Verification / Artifact \\
 \midrule
-NVIDIA L4 (SM89) & 24\,GB GDDR6 (300\,GB/s), PyTorch + Triton, CUDA 12.x & \texttt{pytest -v} (39/39 PASS); \texttt{scripts/run\_chi2\_audit.py} \\
+NVIDIA L4 (SM89) & 24\,GB GDDR6 (300\,GB/s), Driver \texttt{580.82.07}, CUDA \texttt{13.0}, PyTorch \texttt{2.14.1+cu130}, Triton \texttt{3.8.0}, Transformers \texttt{5.22.1}, Python \texttt{3.13.16} & \texttt{pytest -v} (41/41 PASS); \texttt{scripts/run\_chi2\_audit.py} \\
 Blackwell G4 (SM120) & RTX PRO 6000 96\,GB (188 SMs, 101,376\,B opt-in SMEM), \texttt{nvcc 13.0.88} & \texttt{ctest -R "tree\_e2e|dense\_ops|suffix|draft"} (4/4 PASS) \\
-LLR Full / Ultra Presets & Buckets $\{16,32,48\}$, beam 4, depth 3--8, Suffix FP ($\ell{\ge}5$ or $\ell{\ge}3$ dual-conf.), passive regraft; Ultra adds Hardware DP & \texttt{LLRConfig.recommended()} / \texttt{LLRConfig.ultra(...)} \\
-Per-Prompt Revision Data & Fixed $T{>}0$ sweep ($N{=}12$), paired leave-one-out ablation ($N{=}32$), FP32 \texttt{EventEmitter\_7} diagnostic & \texttt{outputs\_l4\_paper/} \texttt{l4\_revision\_eval\_results.json}, \texttt{l4\_fp32\_and\_c1b\_results.json} \\
-Serving \& Basalt C++20 & Reference vLLM V1 / SGLang plugins, \texttt{llr-serve}, Basalt \texttt{BASALT\_LLR\_TREE=1} patch & \texttt{integrations/basalt/} \texttt{apply\_llr\_tree\_patch.py} \\
+LLR Presets (Synced) & \texttt{recommended()} \& \texttt{run\_benchmark.py} \texttt{llr\_full}: $B_{\max}{=}48$, buckets $\{16,32,48\}$, \texttt{draft\_max\_nodes=32}, beam 4, depth 3--8, \texttt{min\_draft\_prob=0.05}, Suffix FP ($\ell{\ge}5$ or $\ell{\ge}3$ dual-conf.), passive regraft (\texttt{enable\_graft\_fast\_path=False}); \texttt{ultra()} adds Hardware DP & \texttt{llr/config.py}, \texttt{llr/benchmarks/run\_benchmark.py} \\
+Prompt Sources \& Seeds & Code-Edit 16-task suite (\texttt{llr/benchmarks/prompts.py}), HumanEval (\texttt{openai\_humaneval}), GSM8K (\texttt{openai/gsm8k}), MT-Bench (\texttt{HuggingFaceH4/mt\_bench\_prompts}); audit seed \texttt{20261129}, L4 Rev2 base seed \texttt{20261129} & \texttt{outputs\_l4\_paper/} \texttt{l4\_revision\_eval\_results.json}, \texttt{l4\_fp32\_and\_c1b\_results.json}, \texttt{l4\_rev2\_value\_proof\_results.json} \\
+Serving \& Basalt C++20 & Reference vLLM V1 / SGLang plugins, \texttt{llr-serve}, Basalt \texttt{BASALT\_LLR\_TREE=1} patch (upstream \texttt{148bc449}), Strata \texttt{v0.2.23} (\texttt{4560d03}) & \texttt{integrations/basalt/} \texttt{apply\_llr\_tree\_patch.py}, \texttt{integrations/strata/} \\
 \bottomrule
 \end{tabular}
-\caption{Hardware platforms, default LLR hyperparameters, locked revision artifacts, and single-command verification entry points.}
+\caption{Locked hardware/software versions, synced LLR hyperparameters, prompt sources, seeds, archived per-prompt JSON artifacts, and single-command verification entry points.}
 \label{tab:repro}
 \end{table}
 

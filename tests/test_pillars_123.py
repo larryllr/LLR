@@ -225,6 +225,11 @@ def test_sm120_heavy_child_last_lifo_bound() -> None:
         ms, leaves = run_heavy_last_lifo(ch)
         assert ms <= int(math.floor(math.log2(max(1, leaves))))
         assert ms <= 3
-        smem_bytes = 20096 + max(20480, ms * 128 * 32 * 4)
-        assert smem_bytes <= 69248 < 101376
+        # Exact CUDA struct layouts from integrations/basalt/src/kernels/cuda/gdn_tree_window.cu:
+        #   RecTreeSmem<20,16>:        header offsetof(u) = 20,224 B -> 3 slots = 69,376 B (67.75 KiB)
+        #   RecTreeClusterSmem<20,16>: header offsetof(u) = 22,528 B -> 3 slots = 71,680 B (70.00 KiB)
+        smem_nonfused = 20224 + max(20480, ms * 128 * 32 * 4)
+        smem_fused = 22528 + max(20480, ms * 128 * 32 * 4)
+        assert smem_nonfused <= 69376 < 101376
+        assert smem_fused <= 71680 < 101376
 

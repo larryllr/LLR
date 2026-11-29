@@ -354,7 +354,7 @@ def test_multi_step_tight_budget_sub_ins_del_draft_dp_exact() -> None:
 
     dp_opt = HardwareDPTreeOptimizer(HardwareLatencyProfile(bucket_ms={4: 10.0, 8: 25.0}))
 
-    for max_nodes, prio_draft in ((4, False), (5, True)):
+    for max_nodes, prio_draft in ((6, False), (12, True)):
         rng = torch.Generator().manual_seed(777 + max_nodes)
         ref_rng = torch.Generator().manual_seed(999 + max_nodes)
         cfg = LLRConfig(
@@ -369,6 +369,8 @@ def test_multi_step_tight_budget_sub_ins_del_draft_dp_exact() -> None:
         )
         counts = np.zeros(V * V, dtype=np.int64)
         ref_counts = np.zeros(V * V, dtype=np.int64)
+        entered: dict[str, int] = {"suffix": 0, "bank": 0, "ins": 0, "sub": 0, "del": 0, "draft": 0}
+        truncated_trials = 0
         n_trials = 12_000
 
         for _ in range(n_trials):
@@ -409,10 +411,14 @@ def test_multi_step_tight_budget_sub_ins_del_draft_dp_exact() -> None:
                 regular_draft_tree=reg,
                 config=cfg,
                 is_greedy=False,
-                suffix_chains=[[2, 0]],
-                bank_chains=[[0, 1]],
+                suffix_chains=[[2]],
+                bank_chains=[[1]],
                 prioritize_draft_slots=prio_draft,
             )
+            if merged.virtual_nodes >= max_nodes:
+                truncated_trials += 1
+            for lin in merged.lineages_present():
+                entered[lin] += 1
             merged, _ = dp_opt.optimize_tree(merged, tau_ema=2.0, is_greedy=False)
 
             # Build exact node-wise target logits consistent with (p1, p2_table)
@@ -438,28 +444,105 @@ def test_multi_step_tight_budget_sub_ins_del_draft_dp_exact() -> None:
             ry2 = ref_toks[1] if len(ref_toks) >= 2 else sample_from_probs(p2_table[ry1], generator=ref_rng)
             ref_counts[ry1 * V + ry2] += 1
 
+        # Guarantee every enabled branch actually entered the final verified tree!
+        assert entered["suffix"] > 0 and entered["bank"] > 0
+        assert entered["ins"] > 0 and entered["sub"] > 0
+        if max_nodes >= 12:
+            assert entered["del"] > 0 and entered["draft"] > 0
+        else:
+            assert truncated_trials > 0 and entered["sub"] > 0
         _assert_chi2_match(counts, expected_joint, alpha=0.005)
         _assert_chi2_match(ref_counts, expected_joint, alpha=0.005)
+
+
+def test_gpt_multiround_end_to_end_exact() -> None:
+    """Multi-round end-to-end LLREngine.generate vs StandardARDecoder.generate (cross-round CE3).
+
+    Reproduces the exact 4-token, 3-round zero_draft counterexample (both exact -inf logits and
+    finite -20 logits with top_p=0.99) where reusing an already-exposed W from Round 1 in Round 2's
+    INS/SUB collision previously biased token 4 to (1/3, 1/6, 1/2). Verifies exact (1/3, 1/3, 1/3)
+    with positive cross-round graft reuse AND matches an end-to-end Target-First reference verifier.
+    """
+    from llr import CallableModelBackend, CorpusSuffixIndex, LLREngine, StandardARDecoder
+
+    a, b, c, d = range(4)
+    only_b = torch.tensor([0.0, 1.0, 0.0, 0.0]).log()
+    only_c = torch.tensor([0.0, 0.0, 1.0, 0.0]).log()
+    only_d = torch.tensor([0.0, 0.0, 0.0, 1.0]).log()
+    uniform_ab = torch.tensor([0.5, 0.5, 0.0, 0.0]).log()
+    uniform_abc = torch.tensor([1.0, 1.0, 1.0, 0.0]).log()
+    lookup = {
+        (a, a): only_d,
+        (a, a, d): only_b,
+        (a, a, d, a): uniform_ab,
+        (a, a, d, b): only_c,
+        (a, a, d, b, a): uniform_ab,
+        (a, a, d, b, b): only_b,
+        (a, a, d, b, c): uniform_abc,
+    }
+    expected = np.array([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0], dtype=np.float64)
+
+    for finite_logits in (False, True):
+        def target_logits(prefix: list[int], _fin: bool = finite_logits) -> torch.Tensor:
+            lg = lookup.get(tuple(prefix), only_b)
+            return lg.clamp_min(-20.0) if _fin else lg
+
+        target = CallableModelBackend(vocab_size=4, logits_fn=target_logits)
+        cfg = LLRConfig.zero_draft(
+            temperature=1.0, max_tree_nodes=16, top_p=0.99 if finite_logits else 1.0
+        )
+        corpus = CorpusSuffixIndex()
+        corpus.add_sequence([a, a, d, a])
+        llr = LLREngine(target, draft=None, config=cfg, mode="llr")
+        ar = StandardARDecoder(target)
+
+        counts_llr = np.zeros(4, dtype=np.int64)
+        counts_ar = np.zeros(4, dtype=np.int64)
+        graft_attempts_tot = 0
+        sub_salv_tot = 0
+        ins_salv_tot = 0
+        n_trials = 6000
+        for run in range(n_trials):
+            res = llr.generate([a, a], max_new_tokens=5, sampling=cfg.sampling, seed=20261129 + run, corpus_index=corpus)
+            assert res.generated_ids[:3] == [d, b, c]
+            counts_llr[res.generated_ids[3]] += 1
+            graft_attempts_tot += res.telemetry.graft_attempts
+            sub_salv_tot += res.telemetry.salvaged_by_lineage.get("sub", 0)
+            ins_salv_tot += res.telemetry.salvaged_by_lineage.get("ins", 0)
+
+            res_ar = ar.generate([a, a], max_new_tokens=5, sampling=cfg.sampling, seed=20261129 + run)
+            assert res_ar.generated_ids[:3] == [d, b, c]
+            counts_ar[res_ar.generated_ids[3]] += 1
+
+        assert counts_llr[d] == 0 and counts_ar[d] == 0
+        assert graft_attempts_tot > n_trials  # multi-round grafting genuinely executed
+        assert ins_salv_tot > 0 and sub_salv_tot > 0  # both INS and SUB actually accepted
+        _assert_chi2_match(counts_llr[:3], expected, alpha=0.01)
+        _assert_chi2_match(counts_ar[:3], expected, alpha=0.01)
 
 
 def run_six_regime_chi2_audit(
     n_trials: int = 5000,
     seed: int = 20261129,
-    max_tree_nodes: int = 6,
+    max_tree_nodes: int = 10,
 ) -> list[dict[str, object]]:
-    """Run the reproducible 6-regime x N-trial full-pipeline chi-square audit (Appendix Table 7)."""
+    """Run the reproducible 6-regime x N-trial full-pipeline chi-square audit (Appendix Table 8).
+
+    Tracks exact per-source entry & acceptance counts so every proposal source (suffix, bank,
+    ins, sub, del, draft) is provably exercised inside the verified trees.
+    """
     V = 10
     base_target_logits = torch.tensor(
-        [1.9, 1.5, 1.2, 0.9, 0.6, 0.3, 0.0, -0.3, -0.6, -0.9], dtype=torch.float32
+        [0.6, 1.5, 1.2, 0.9, 1.9, 1.3, 0.3, 0.0, -0.3, -0.6], dtype=torch.float32
     )
     cf_logits_1 = torch.tensor(
-        [0.4, 1.8, 1.3, 0.7, 0.5, 0.2, 0.1, -0.2, -0.5, -0.8], dtype=torch.float32
+        [2.0, 0.8, 0.5, 0.4, 0.6, 0.3, 0.1, -0.1, -0.3, -0.5], dtype=torch.float32
     )
     cf_logits_2 = torch.tensor(
-        [1.4, 0.3, 1.6, 0.9, 0.4, 0.1, -0.1, -0.3, -0.5, -0.7], dtype=torch.float32
+        [0.3, 0.4, 0.5, 0.4, 2.0, 0.6, 0.2, 0.0, -0.2, -0.4], dtype=torch.float32
     )
     draft_logits = torch.tensor(
-        [1.2, 1.6, 0.8, 1.1, 0.5, 0.3, 0.1, -0.2, -0.4, -0.6], dtype=torch.float32
+        [0.4, 0.9, 0.6, 0.7, 0.8, 1.8, 0.2, 0.0, -0.2, -0.5], dtype=torch.float32
     )
     regimes: list[tuple[str, SamplingConfig]] = [
         ("T=0.6 (unfiltered)", SamplingConfig(temperature=0.6)),
@@ -487,6 +570,8 @@ def run_six_regime_chi2_audit(
             sampling=sampling,
         )
         counts = np.zeros(V, dtype=np.int64)
+        entered = {"suffix": 0, "bank": 0, "ins": 0, "sub": 0, "del": 0, "draft": 0}
+        accepted_by_lin = {"suffix": 0, "bank": 0, "ins": 0, "sub": 0, "del": 0, "draft": 0}
         for _ in range(n_trials):
             prev_tree = DraftTree(root_token=4)
             v_idx = prev_tree.add_child(0, 1, lineage="draft", q_probs=draft_q)
@@ -518,15 +603,19 @@ def run_six_regime_chi2_audit(
                 regular_draft_tree=reg,
                 config=cfg,
                 is_greedy=False,
-                suffix_chains=[[2, 3]],
-                bank_chains=[[1, 2]],
+                suffix_chains=[[2]],
+                bank_chains=[[3]],
                 prioritize_draft_slots=True,
             )
+            for lin in merged.lineages_present():
+                entered[lin] += 1
             merged, _ = dp_opt.optimize_tree(merged, tau_ema=2.0, is_greedy=False)
             merged_logits = torch.zeros((len(merged), V), dtype=torch.float32)
             merged_logits[0] = base_target_logits
             res = TreeVerifier.verify(merged, merged_logits, sampling=sampling, generator=rng)
             counts[res.emitted_tokens[0]] += 1
+            if res.accepted_lineages:
+                accepted_by_lin[res.accepted_lineages[0]] += 1
 
         exp_probs64 = np.asarray(expected_probs, dtype=np.float64)
         exp_probs64 = exp_probs64 / exp_probs64.sum()
@@ -556,15 +645,23 @@ def run_six_regime_chi2_audit(
                 "tvd": tvd,
                 "observed": [int(x) for x in obs_final.tolist()],
                 "expected": [round(float(x), 1) for x in exp_final.tolist()],
+                "entered_by_lineage": entered,
+                "accepted_by_lineage": accepted_by_lin,
             }
         )
     return rows
 
 
 def test_six_regime_full_pipeline_chi2_audit() -> None:
-    """Verify all 6 sampling regimes x 5,000 trials (30,000 total) under saturated budget=6."""
-    rows = run_six_regime_chi2_audit(n_trials=5000, seed=20261129, max_tree_nodes=6)
+    """Verify all 6 sampling regimes x 5,000 trials (30,000 total) with ALL 6 sources active."""
+    rows = run_six_regime_chi2_audit(n_trials=5000, seed=20261129, max_tree_nodes=10)
     assert len(rows) == 6
     for row in rows:
+        ent = row["entered_by_lineage"]
+        acc = row["accepted_by_lineage"]
+        assert isinstance(ent, dict) and isinstance(acc, dict)
+        for lin in ("suffix", "bank", "ins", "sub", "del", "draft"):
+            assert int(ent[lin]) > 0, f"Lineage {lin} never entered tree in {row['regime']}: {ent}"
+            assert int(acc[lin]) > 0, f"Lineage {lin} never accepted in {row['regime']}: {acc}"
         assert float(row["p_value"]) > 0.01, f"Regime {row['regime']} failed: {row}"
         assert float(row["tvd"]) < 0.035, f"Regime {row['regime']} high TVD: {row}"
