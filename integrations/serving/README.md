@@ -65,33 +65,34 @@ outputs = llm.generate(["def merge_intervals(intervals):"], SamplingParams(tempe
 
 All runs use cold-corpus `reset_state()` before every batch size `B`, 32 balanced prompts across 4 domains (Code-Edit, Structured JSON, CodeGen, GSM8K), `K = 8`, `max_tokens = 160`, `temperature = 0.0`, `enable_prefix_caching = False`.
 
-#### NVIDIA L4 (24 GiB) — `Qwen/Qwen3-8B` BF16 (`outputs_l4_paper/l4_rev5_vllm_qwen3_8b_concurrent.json`)
+#### NVIDIA L4 (24 GiB) — `Qwen/Qwen3-8B` BF16 (`outputs_l4_paper/l4_vllm_llr_v2.json`)
 
-| Concurrency | Stock vLLM `AR` | Stock vLLM `ngram` | Stock vLLM `suffix` | **One-Click `llr` (Ours)** | LLR vs `AR` (95% CI) | LLR vs `suffix` (95% CI) | E2E P95 (`AR → suffix → LLR`) |
+| Concurrency | Stock vLLM `AR` | Stock vLLM `ngram` | Stock vLLM `suffix` | **One-Click `llr` v2 (Ours)** | LLR vs `AR` | LLR vs `suffix` (95% CI) | E2E P95 (`suffix → LLR`) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| **`B = 1`** | `16.6 tok/s` | `22.0 tok/s` | `30.9 tok/s` (`τ=1.99`) | **`32.2 tok/s` (`τ=2.08`)** | **`1.938×`** `[1.71, 2.33]` | **`+4.4%`** `[+1.8%, +6.5%]` | `9.65s → 8.02s → 7.43s` |
-| **`B = 4`** | `50.9 tok/s` | `49.1 tok/s` | `60.8 tok/s` (`τ=1.99`) | **`65.8 tok/s` (`τ=2.10`)** | **`1.294×`** `[1.24, 1.35]` | **`+8.3%`** `[+5.4%, +11.0%]` | `10.28s → 9.16s → 8.55s` |
-| **`B = 8`** | `99.6 tok/s` | `93.0 tok/s` | `112.8 tok/s` (`τ=1.97`) | **`120.2 tok/s` (`τ=2.07`)** | **`1.207×`** `[1.18, 1.23]` | **`+6.6%`** `[+4.3%, +9.0%]` | `10.49s → 9.72s → 8.92s` |
-| **`B = 16`** | `192.9 tok/s` | `163.2 tok/s` (`0.85×`) | `197.1 tok/s` (`τ=1.97`) | **`214.9 tok/s` (`τ=2.10`)** | **`1.114×`** `[1.10, 1.13]` | **`+9.0%`** `[+8.9%, +9.1%]` | `10.82s → 10.70s → 9.82s` |
+| **`B = 1`** | `16.6 tok/s` | `22.0 tok/s` | `30.8 tok/s` (`τ=1.99`) | **`33.0 tok/s` (`τ=2.14`)** | **`1.99×`** (4/4 dom.) | **`+7.2%`** `[+4.3%, +9.7%]` | `8.04s → 7.32s` (`-9.0%`) |
+| **`B = 4`** | `50.9 tok/s` | `49.1 tok/s` | `60.7 tok/s` (`τ=1.99`) | **`66.7 tok/s` (`τ=2.16`)** | **`1.31×`** (8/8 wav.) | **`+10.0%`** `[+7.2%, +12.9%]` | `9.18s → 8.37s` (`-8.8%`) |
+| **`B = 8`** | `99.6 tok/s` | `93.0 tok/s` | `112.5 tok/s` (`τ=1.97`) | **`124.1 tok/s` (`τ=2.13`)** | **`1.25×`** (4/4 wav.) | **`+10.3%`** `[+7.8%, +13.1%]` | `9.75s → 9.05s` (`-7.1%`) |
+| **`B = 16`** | `192.9 tok/s` | `163.2 tok/s` (`0.85×`) | `197.0 tok/s` (`τ=1.97`) | **`219.5 tok/s` (`τ=2.14`)** | **`1.14×`** (2/2 wav.) | **`+11.4%`** `[+11.3%, +11.6%]` | `10.71s → 9.62s` (`-10.2%`) |
 
 #### NVIDIA RTX 4080 Laptop (12 GiB, WSL2) — `Qwen/Qwen3-1.7B` BF16 (`outputs_local_4080/local_4080_vllm_concurrent.json`)
 
-| Concurrency | Stock vLLM `AR` | Stock vLLM `ngram` | Stock vLLM `suffix` | **One-Click `llr` (Ours)** | LLR vs `AR` (95% CI) | LLR vs `suffix` (95% CI) | E2E P95 (`AR → suffix → LLR`) |
+| Concurrency | Stock vLLM `AR` | Stock vLLM `ngram` | Stock vLLM `suffix` | **One-Click `llr` v2 (Ours)** | LLR vs `AR` (95% CI) | LLR vs `suffix` (95% CI) | E2E P95 (`suffix → LLR`) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| **`B = 1`** | `105.8 tok/s` | `134.2 tok/s` | `190.8 tok/s` (`τ=1.90`) | **`197.0 tok/s` (`τ=2.01`)** | **`1.862×`** `[1.67, 2.15]` | **`+3.2%`** `[+0.4%, +5.3%]` | `1519 → 1257 → 1179 ms` |
-| **`B = 4`** | `335.5 tok/s` | `334.1 tok/s` | `419.1 tok/s` (`τ=1.92`) | **`450.1 tok/s` (`τ=2.00`)** | **`1.331×`** `[1.29, 1.38]` | **`+7.4%`** `[+5.3%, +9.2%]` | `1607 → 1359 → 1266 ms` |
-| **`B = 8`** | `650.3 tok/s` | `614.0 tok/s` | `758.6 tok/s` (`τ=1.89`) | **`796.1 tok/s` (`τ=2.00`)** | **`1.229×`** `[1.20, 1.26]` | **`+4.9%`** `[+3.0%, +6.9%]` | `1666 → 1466 → 1417 ms` |
-| **`B = 16`** | `1233.0 tok/s` | `1009.5 tok/s` (`0.82×`) | `1306.3 tok/s` (`τ=1.88`) | **`1350.4 tok/s` (`τ=1.97`)** | **`1.095×`** `[1.08, 1.11]` | **`+3.4%`** `[+3.1%, +3.6%]` | `1759 → 1673 → 1622 ms` |
+| **`B = 1`** | `108.3 tok/s` | `137.1 tok/s` | `195.1 tok/s` (`τ=1.90`) | **`206.9 tok/s` (`τ=2.04`)** | **`1.910×`** `[1.70, 2.23]` | **`+6.1%`** `[+4.5%, +7.4%]` (`32/32` ex.) | `1230 → 1143 ms` (`-7.1%`) |
+| **`B = 4`** | `342.4 tok/s` | `341.6 tok/s` | `431.1 tok/s` (`τ=1.92`) | **`463.5 tok/s` (`τ=2.06`)** | **`1.343×`** `[1.30, 1.40]` | **`+7.5%`** `[+4.7%, +9.9%]` (`32/32` ex.) | `1317 → 1234 ms` (`-6.3%`) |
+| **`B = 8`** | `666.7 tok/s` | `628.4 tok/s` | `780.0 tok/s` (`τ=1.89`) | **`820.4 tok/s` (`τ=2.04`)** | **`1.235×`** `[1.21, 1.28]` | **`+5.2%`** `[+1.0%, +8.7%]` | `1433 → 1349 ms` (`-5.9%`) |
+| **`B = 16`** | `1256.6 tok/s` | `1063.5 tok/s` (`0.85×`) | `1353.6 tok/s` (`τ=1.88`) | **`1447.3 tok/s` (`τ=2.03`)** | **`1.152×`** `[1.14, 1.17]` | **`+6.9%`** `[+6.1%, +7.8%]` | `1623 → 1529 ms` (`-5.8%`) |
 
-#### NVIDIA L4 (24 GiB) Neural Hybrid — `method="llr_eagle3"` vs Stock vLLM `eagle3` (`outputs_l4_paper/l4_rev5_vllm_qwen3_8b_eagle3.json`)
+#### NVIDIA L4 (24 GiB) Neural Hybrid — `method="llr_eagle3"` v2 vs Stock vLLM `eagle3` (`outputs_l4_paper/l4_vllm_eagle3_v2.json`)
 
-`Qwen/Qwen3-8B` BF16 + `Tengyunw/qwen3_8b_eagle3`, `K = 8`, 32 balanced prompts, `max_tokens = 160`, `temperature = 0.0`:
+`Qwen/Qwen3-8B` BF16 + `Tengyunw/qwen3_8b_eagle3`, zero-decode Fast-Path bypass + decoupled 4-step CUDA graph + mid-chain Suffix/Bank extension, 32 balanced prompts, `max_tokens = 160`, `temperature = 0.0`:
 
-| Concurrency | Stock vLLM `eagle3` | **One-Click `llr_eagle3` (Ours)** | `llr_eagle3` vs `eagle3` (95% CI) | E2E P95 (`eagle3 → llr_eagle3`) | Token Parity |
-|---:|---:|---:|---:|---:|---:|
-| **`B = 1`** | `37.1 tok/s` (`τ=3.38`) | **`39.7 tok/s` (`τ=3.61`)** | **`+7.1%`** `[+2.9%, +12.7%]` (`+19.8%` CE / `+32.0%` JSON) | `5594 → 5428 ms` (`-3.0%`) | **`32/32` (100%)** |
-| **`B = 4`** | `90.8 tok/s` (`τ=3.36`) | **`92.0 tok/s` (`τ=3.60`)** | `+1.3%` `[-1.0%, +3.6%]` | `7080 → 6737 ms` (`-4.8%`) | **`32/32` (100%)** |
-| **`B = 8`** | `163.9 tok/s` (`τ=3.35`) | **`167.6 tok/s` (`τ=3.59`)** | `+2.2%` `[-0.7%, +5.2%]` | `6444 → 6350 ms` (`-1.5%`) | — |
+| Config & Concurrency | Stock `eagle3` (`K=8`) | Tuned `eagle3` (`K=5` / `K=16`) | **One-Click `llr_eagle3` v2** | vs `eagle3` (`K=8`, 95% CI) | vs Tuned/Matched `eagle3` | E2E P95 (`e3_8 → LLR`) |
+|---|---:|---:|---:|---:|---:|---:|
+| **`B = 1` (`K=8, e=4`)** | `37.0 tok/s` (`τ=3.36`) | `38.2` (`K=5`) | **`43.8 tok/s`** (`τ=3.34`) | **`+18.5%`** `[+10.7%, +28.2%]` (`+44.9%` CE / `+66.9%` JSON / `+10.5%` CG) | **`+14.7%`** `[+7.1%, +24.7%]` vs `K=5` | `5677 → 4976 ms` (`-12.3%`) |
+| **`B = 1` (`K=16, e=4`)** | `37.0 tok/s` (`τ=3.36`) | `28.8` (`K=16`) | **`42.8 tok/s`** (`τ=3.57`) | **`+15.9%`** `[+6.7%, +28.3%]` (**`+95.3%` / `89.8` JSON**, `+50.5%` CE) | **`+48.6%`** `[+37.4%, +63.9%]` vs `K=16` | `5677 → 5351 ms` (`-5.7%`) |
+| **`B = 4` (`K=8, e=4`)** | `90.5 tok/s` (`τ=3.36`) | `96.2` (`K=5`) | **`95.8 tok/s`** (`τ=3.36`) | `+5.9%` `[-1.5%, +12.6%]` | `-0.4%` vs `K=5` (`+33.1%` vs `K=16`) | `7082 → 5884 ms` (`-16.9%`) |
+| **`B = 8` (`K=8, e=4`)** | `164.0 tok/s` (`τ=3.33`) | `168.6` (`K=5`) | **`181.7 tok/s`** (`τ=3.38`) | **`+10.8%`** `[+8.0%, +13.8%]` (4/4 waves) | **`+7.8%`** `[+4.3%, +12.1%]` vs `K=5` | `6462 → 5911 ms` (`-8.5%`) |
 
 ---
 

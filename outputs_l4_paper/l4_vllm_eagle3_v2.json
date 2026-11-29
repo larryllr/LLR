@@ -1,0 +1,3280 @@
+{
+  "provenance": {
+    "git_commit": "e41152afe9ea960b6a6e1567b2d604154781f9fa",
+    "git_dirty": false,
+    "timestamp_utc": "2026-11-29T16:26:04Z",
+    "gpu_name": "NVIDIA L4",
+    "gpu_vram_gib": 22.03,
+    "vllm_version": "0.34.0",
+    "torch_version": "2.14.0+cu130",
+    "triton_version": "3.8.0",
+    "registered_custom_methods": [
+      "llr",
+      "llr_eagle3"
+    ],
+    "model_id": "Qwen/Qwen3-8B",
+    "hf_model_revision": "b968826d9c46dd6066d109eabc6255188de91218",
+    "eagle3_model": "Tengyunw/qwen3_8b_eagle3",
+    "dtype": "bfloat16",
+    "num_speculative_tokens": 8,
+    "max_tokens": 160,
+    "max_model_len": 2048,
+    "temperature": 0.0,
+    "num_prompts": 32,
+    "batch_sizes": [
+      1,
+      4,
+      8
+    ],
+    "chat_template": true,
+    "enable_prefix_caching": false
+  },
+  "comparisons": {
+    "1": {
+      "eagle3_k8": {
+        "agg_tps": 36.95,
+        "tau": 3.3619,
+        "ttft_p50_ms": 176.67,
+        "e2e_p95_ms": 5676.52
+      },
+      "eagle3_k5": {
+        "agg_tps": 38.17,
+        "tau": 3.1069,
+        "ttft_p50_ms": 160.0,
+        "e2e_p95_ms": 5224.39,
+        "speedup_vs_eagle3_k8": {
+          "ratio": 1.033,
+          "ci95_low": 1.0071,
+          "ci95_high": 1.0601
+        }
+      },
+      "eagle3_k16": {
+        "agg_tps": 28.82,
+        "tau": 3.4951,
+        "ttft_p50_ms": 226.98,
+        "e2e_p95_ms": 7368.68,
+        "speedup_vs_eagle3_k8": {
+          "ratio": 0.7799,
+          "ci95_low": 0.7684,
+          "ci95_high": 0.7945
+        }
+      },
+      "llr_eagle3_k8": {
+        "agg_tps": 43.78,
+        "tau": 3.3392,
+        "ttft_p50_ms": 157.37,
+        "e2e_p95_ms": 4976.43,
+        "speedup_vs_eagle3_k8": {
+          "ratio": 1.1846,
+          "ci95_low": 1.1081,
+          "ci95_high": 1.2851
+        }
+      },
+      "llr_eagle3_k16": {
+        "agg_tps": 42.83,
+        "tau": 3.5683,
+        "ttft_p50_ms": 163.86,
+        "e2e_p95_ms": 5350.85,
+        "speedup_vs_eagle3_k8": {
+          "ratio": 1.1591,
+          "ci95_low": 1.071,
+          "ci95_high": 1.2887
+        }
+      }
+    },
+    "4": {
+      "eagle3_k8": {
+        "agg_tps": 90.47,
+        "tau": 3.359,
+        "ttft_p50_ms": 272.39,
+        "e2e_p95_ms": 7081.52
+      },
+      "eagle3_k5": {
+        "agg_tps": 96.17,
+        "tau": 3.0782,
+        "ttft_p50_ms": 250.2,
+        "e2e_p95_ms": 6377.32,
+        "speedup_vs_eagle3_k8": {
+          "ratio": 1.0629,
+          "ci95_low": 1.0392,
+          "ci95_high": 1.0841
+        }
+      },
+      "eagle3_k16": {
+        "agg_tps": 71.91,
+        "tau": 3.5054,
+        "ttft_p50_ms": 316.26,
+        "e2e_p95_ms": 8480.32,
+        "speedup_vs_eagle3_k8": {
+          "ratio": 0.7948,
+          "ci95_low": 0.7787,
+          "ci95_high": 0.8116
+        }
+      },
+      "llr_eagle3_k8": {
+        "agg_tps": 95.78,
+        "tau": 3.3558,
+        "ttft_p50_ms": 319.37,
+        "e2e_p95_ms": 5884.46,
+        "speedup_vs_eagle3_k8": {
+          "ratio": 1.0587,
+          "ci95_low": 0.9838,
+          "ci95_high": 1.1256
+        }
+      },
+      "llr_eagle3_k16": {
+        "agg_tps": 95.72,
+        "tau": 3.5647,
+        "ttft_p50_ms": 327.21,
+        "e2e_p95_ms": 5861.37,
+        "speedup_vs_eagle3_k8": {
+          "ratio": 1.0579,
+          "ci95_low": 0.9679,
+          "ci95_high": 1.1501
+        }
+      }
+    },
+    "8": {
+      "eagle3_k8": {
+        "agg_tps": 164.0,
+        "tau": 3.3255,
+        "ttft_p50_ms": 362.25,
+        "e2e_p95_ms": 6461.78
+      },
+      "eagle3_k5": {
+        "agg_tps": 168.55,
+        "tau": 3.0723,
+        "ttft_p50_ms": 344.24,
+        "e2e_p95_ms": 6724.63,
+        "speedup_vs_eagle3_k8": {
+          "ratio": 1.0277,
+          "ci95_low": 0.964,
+          "ci95_high": 1.0648
+        }
+      },
+      "eagle3_k16": {
+        "agg_tps": 124.97,
+        "tau": 3.4996,
+        "ttft_p50_ms": 381.77,
+        "e2e_p95_ms": 8496.44,
+        "speedup_vs_eagle3_k8": {
+          "ratio": 0.762,
+          "ci95_low": 0.7573,
+          "ci95_high": 0.7672
+        }
+      },
+      "llr_eagle3_k8": {
+        "agg_tps": 181.74,
+        "tau": 3.3832,
+        "ttft_p50_ms": 424.95,
+        "e2e_p95_ms": 5910.97,
+        "speedup_vs_eagle3_k8": {
+          "ratio": 1.1082,
+          "ci95_low": 1.0801,
+          "ci95_high": 1.1377
+        }
+      },
+      "llr_eagle3_k16": {
+        "agg_tps": 166.86,
+        "tau": 3.5712,
+        "ttft_p50_ms": 454.42,
+        "e2e_p95_ms": 6514.38,
+        "speedup_vs_eagle3_k8": {
+          "ratio": 1.0174,
+          "ci95_low": 0.9797,
+          "ci95_high": 1.0526
+        }
+      }
+    }
+  },
+  "parity": {
+    "B1": {
+      "eagle3_k5_vs_eagle3_k8": {
+        "exact": 26,
+        "total": 32,
+        "exact_rate": 0.8125,
+        "prefix_token_match_rate": 0.8441,
+        "diffs": [
+          {
+            "prompt_idx": 10,
+            "first_diff_pos": 8,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 11,
+            "first_diff_pos": 0,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 18,
+            "first_diff_pos": 10,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 19,
+            "first_diff_pos": 64,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 26,
+            "first_diff_pos": 90,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 31,
+            "first_diff_pos": 138,
+            "ref_len": 160,
+            "cand_len": 160
+          }
+        ]
+      },
+      "eagle3_k16_vs_eagle3_k8": {
+        "exact": 25,
+        "total": 32,
+        "exact_rate": 0.7812,
+        "prefix_token_match_rate": 0.8561,
+        "diffs": [
+          {
+            "prompt_idx": 10,
+            "first_diff_pos": 90,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 11,
+            "first_diff_pos": 0,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 19,
+            "first_diff_pos": 64,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 22,
+            "first_diff_pos": 86,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 23,
+            "first_diff_pos": 52,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 26,
+            "first_diff_pos": 90,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 31,
+            "first_diff_pos": 138,
+            "ref_len": 160,
+            "cand_len": 160
+          }
+        ]
+      },
+      "llr_eagle3_k8_vs_eagle3_k8": {
+        "exact": 29,
+        "total": 32,
+        "exact_rate": 0.9062,
+        "prefix_token_match_rate": 0.9194,
+        "diffs": [
+          {
+            "prompt_idx": 18,
+            "first_diff_pos": 10,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 26,
+            "first_diff_pos": 90,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 31,
+            "first_diff_pos": 44,
+            "ref_len": 160,
+            "cand_len": 160
+          }
+        ]
+      },
+      "llr_eagle3_k16_vs_eagle3_k8": {
+        "exact": 25,
+        "total": 32,
+        "exact_rate": 0.7812,
+        "prefix_token_match_rate": 0.8561,
+        "diffs": [
+          {
+            "prompt_idx": 10,
+            "first_diff_pos": 90,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 11,
+            "first_diff_pos": 0,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 19,
+            "first_diff_pos": 64,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 22,
+            "first_diff_pos": 86,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 23,
+            "first_diff_pos": 52,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 26,
+            "first_diff_pos": 90,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 31,
+            "first_diff_pos": 138,
+            "ref_len": 160,
+            "cand_len": 160
+          }
+        ]
+      }
+    },
+    "B4": {
+      "eagle3_k5_vs_eagle3_k8": {
+        "exact": 28,
+        "total": 32,
+        "exact_rate": 0.875,
+        "prefix_token_match_rate": 0.9271,
+        "diffs": [
+          {
+            "prompt_idx": 3,
+            "first_diff_pos": 79,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 10,
+            "first_diff_pos": 55,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 19,
+            "first_diff_pos": 64,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 26,
+            "first_diff_pos": 138,
+            "ref_len": 160,
+            "cand_len": 160
+          }
+        ]
+      },
+      "eagle3_k16_vs_eagle3_k8": {
+        "exact": 24,
+        "total": 32,
+        "exact_rate": 0.75,
+        "prefix_token_match_rate": 0.811,
+        "diffs": [
+          {
+            "prompt_idx": 10,
+            "first_diff_pos": 8,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 18,
+            "first_diff_pos": 10,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 19,
+            "first_diff_pos": 64,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 22,
+            "first_diff_pos": 34,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 23,
+            "first_diff_pos": 112,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 26,
+            "first_diff_pos": 138,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 30,
+            "first_diff_pos": 82,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 31,
+            "first_diff_pos": 44,
+            "ref_len": 160,
+            "cand_len": 160
+          }
+        ]
+      },
+      "llr_eagle3_k8_vs_eagle3_k8": {
+        "exact": 29,
+        "total": 32,
+        "exact_rate": 0.9062,
+        "prefix_token_match_rate": 0.9206,
+        "diffs": [
+          {
+            "prompt_idx": 10,
+            "first_diff_pos": 41,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 19,
+            "first_diff_pos": 64,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 31,
+            "first_diff_pos": 44,
+            "ref_len": 160,
+            "cand_len": 160
+          }
+        ]
+      },
+      "llr_eagle3_k16_vs_eagle3_k8": {
+        "exact": 27,
+        "total": 32,
+        "exact_rate": 0.8438,
+        "prefix_token_match_rate": 0.8734,
+        "diffs": [
+          {
+            "prompt_idx": 10,
+            "first_diff_pos": 55,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 11,
+            "first_diff_pos": 0,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 19,
+            "first_diff_pos": 64,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 22,
+            "first_diff_pos": 15,
+            "ref_len": 160,
+            "cand_len": 160
+          },
+          {
+            "prompt_idx": 26,
+            "first_diff_pos": 138,
+            "ref_len": 160,
+            "cand_len": 160
+          }
+        ]
+      }
+    }
+  },
+  "results": {
+    "eagle3_k8": {
+      "mode": "eagle3_k8",
+      "speculative_config": {
+        "method": "eagle3",
+        "model": "Tengyunw/qwen3_8b_eagle3",
+        "num_speculative_tokens": 8
+      },
+      "engine_init_s": 211.23,
+      "by_batch": {
+        "1": {
+          "batch_size": 1,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 32,
+          "total_tokens": 4170,
+          "total_wall_s": 112.8412,
+          "agg_tps": 36.95,
+          "per_req_tps": 36.95,
+          "ttft_mean_ms": 163.77,
+          "ttft_p50_ms": 176.67,
+          "ttft_p95_ms": 197.69,
+          "e2e_mean_ms": 3526.29,
+          "e2e_p50_ms": 3079.67,
+          "e2e_p95_ms": 5676.52,
+          "spec_metrics": {
+            "num_drafts": 1260.0,
+            "num_draft_tokens": 10080.0,
+            "num_accepted_tokens": 2976.0,
+            "tau": 3.3619,
+            "token_accept_rate": 0.2952,
+            "accepted_per_pos": {
+              "0": 906.0,
+              "1": 657.0,
+              "2": 440.0,
+              "3": 334.0,
+              "4": 241.0,
+              "5": 174.0,
+              "6": 130.0,
+              "7": 94.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": {
+            "code_edit": {
+              "n": 8,
+              "tokens": 686,
+              "wall_s": 19.7424,
+              "tps": 34.75
+            },
+            "structured_json": {
+              "n": 8,
+              "tokens": 924,
+              "wall_s": 20.0819,
+              "tps": 46.01
+            },
+            "codegen": {
+              "n": 8,
+              "tokens": 1280,
+              "wall_s": 42.5389,
+              "tps": 30.09
+            },
+            "gsm8k": {
+              "n": 8,
+              "tokens": 1280,
+              "wall_s": 30.478,
+              "tps": 42.0
+            }
+          },
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 1,
+              "tokens": 65,
+              "wall_s": 1.97129,
+              "tps": 32.97,
+              "mean_ttft_ms": 91.73,
+              "p95_e2e_ms": 1971.29
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 1,
+              "tokens": 134,
+              "wall_s": 2.78359,
+              "tps": 48.14,
+              "mean_ttft_ms": 129.65,
+              "p95_e2e_ms": 2783.59
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.63901,
+              "tps": 28.37,
+              "mean_ttft_ms": 176.53,
+              "p95_e2e_ms": 5639.01
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.25576,
+              "tps": 37.6,
+              "mean_ttft_ms": 157.98,
+              "p95_e2e_ms": 4255.76
+            },
+            {
+              "wave_idx": 4,
+              "batch_size": 1,
+              "tokens": 104,
+              "wall_s": 2.7457,
+              "tps": 37.88,
+              "mean_ttft_ms": 178.09,
+              "p95_e2e_ms": 2745.7
+            },
+            {
+              "wave_idx": 5,
+              "batch_size": 1,
+              "tokens": 106,
+              "wall_s": 2.50819,
+              "tps": 42.26,
+              "mean_ttft_ms": 196.62,
+              "p95_e2e_ms": 2508.19
+            },
+            {
+              "wave_idx": 6,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.12667,
+              "tps": 31.21,
+              "mean_ttft_ms": 176.49,
+              "p95_e2e_ms": 5126.67
+            },
+            {
+              "wave_idx": 7,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.5047,
+              "tps": 45.65,
+              "mean_ttft_ms": 176.97,
+              "p95_e2e_ms": 3504.7
+            },
+            {
+              "wave_idx": 8,
+              "batch_size": 1,
+              "tokens": 83,
+              "wall_s": 2.48783,
+              "tps": 33.36,
+              "mean_ttft_ms": 180.64,
+              "p95_e2e_ms": 2487.83
+            },
+            {
+              "wave_idx": 9,
+              "batch_size": 1,
+              "tokens": 123,
+              "wall_s": 2.33701,
+              "tps": 52.63,
+              "mean_ttft_ms": 197.27,
+              "p95_e2e_ms": 2337.01
+            },
+            {
+              "wave_idx": 10,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.8929,
+              "tps": 27.15,
+              "mean_ttft_ms": 176.68,
+              "p95_e2e_ms": 5892.9
+            },
+            {
+              "wave_idx": 11,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.84504,
+              "tps": 41.61,
+              "mean_ttft_ms": 176.76,
+              "p95_e2e_ms": 3845.04
+            },
+            {
+              "wave_idx": 12,
+              "batch_size": 1,
+              "tokens": 63,
+              "wall_s": 2.14265,
+              "tps": 29.4,
+              "mean_ttft_ms": 94.14,
+              "p95_e2e_ms": 2142.65
+            },
+            {
+              "wave_idx": 13,
+              "batch_size": 1,
+              "tokens": 137,
+              "wall_s": 2.51,
+              "tps": 54.58,
+              "mean_ttft_ms": 198.75,
+              "p95_e2e_ms": 2510.0
+            },
+            {
+              "wave_idx": 14,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.72238,
+              "tps": 27.96,
+              "mean_ttft_ms": 176.65,
+              "p95_e2e_ms": 5722.38
+            },
+            {
+              "wave_idx": 15,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.07894,
+              "tps": 51.97,
+              "mean_ttft_ms": 178.03,
+              "p95_e2e_ms": 3078.94
+            },
+            {
+              "wave_idx": 16,
+              "batch_size": 1,
+              "tokens": 104,
+              "wall_s": 2.31696,
+              "tps": 44.89,
+              "mean_ttft_ms": 178.27,
+              "p95_e2e_ms": 2316.96
+            },
+            {
+              "wave_idx": 17,
+              "batch_size": 1,
+              "tokens": 101,
+              "wall_s": 2.3354,
+              "tps": 43.25,
+              "mean_ttft_ms": 196.77,
+              "p95_e2e_ms": 2335.4
+            },
+            {
+              "wave_idx": 18,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.55122,
+              "tps": 28.82,
+              "mean_ttft_ms": 176.43,
+              "p95_e2e_ms": 5551.22
+            },
+            {
+              "wave_idx": 19,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.84475,
+              "tps": 41.62,
+              "mean_ttft_ms": 176.4,
+              "p95_e2e_ms": 3844.75
+            },
+            {
+              "wave_idx": 20,
+              "batch_size": 1,
+              "tokens": 65,
+              "wall_s": 1.71688,
+              "tps": 37.86,
+              "mean_ttft_ms": 94.16,
+              "p95_e2e_ms": 1716.88
+            },
+            {
+              "wave_idx": 21,
+              "batch_size": 1,
+              "tokens": 105,
+              "wall_s": 2.67659,
+              "tps": 39.23,
+              "mean_ttft_ms": 196.1,
+              "p95_e2e_ms": 2676.59
+            },
+            {
+              "wave_idx": 22,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.46517,
+              "tps": 29.28,
+              "mean_ttft_ms": 176.25,
+              "p95_e2e_ms": 5465.17
+            },
+            {
+              "wave_idx": 23,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.52748,
+              "tps": 35.34,
+              "mean_ttft_ms": 91.66,
+              "p95_e2e_ms": 4527.48
+            },
+            {
+              "wave_idx": 24,
+              "batch_size": 1,
+              "tokens": 116,
+              "wall_s": 3.01967,
+              "tps": 38.41,
+              "mean_ttft_ms": 111.9,
+              "p95_e2e_ms": 3019.67
+            },
+            {
+              "wave_idx": 25,
+              "batch_size": 1,
+              "tokens": 113,
+              "wall_s": 2.1671,
+              "tps": 52.14,
+              "mean_ttft_ms": 198.21,
+              "p95_e2e_ms": 2167.1
+            },
+            {
+              "wave_idx": 26,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.4667,
+              "tps": 29.27,
+              "mean_ttft_ms": 176.74,
+              "p95_e2e_ms": 5466.7
+            },
+            {
+              "wave_idx": 27,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.3409,
+              "tps": 36.86,
+              "mean_ttft_ms": 158.4,
+              "p95_e2e_ms": 4340.9
+            },
+            {
+              "wave_idx": 28,
+              "batch_size": 1,
+              "tokens": 86,
+              "wall_s": 3.34142,
+              "tps": 25.74,
+              "mean_ttft_ms": 94.85,
+              "p95_e2e_ms": 3341.42
+            },
+            {
+              "wave_idx": 29,
+              "batch_size": 1,
+              "tokens": 105,
+              "wall_s": 2.76406,
+              "tps": 37.99,
+              "mean_ttft_ms": 197.2,
+              "p95_e2e_ms": 2764.06
+            },
+            {
+              "wave_idx": 30,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.67482,
+              "tps": 43.54,
+              "mean_ttft_ms": 176.63,
+              "p95_e2e_ms": 3674.82
+            },
+            {
+              "wave_idx": 31,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.08041,
+              "tps": 51.94,
+              "mean_ttft_ms": 177.85,
+              "p95_e2e_ms": 3080.41
+            }
+          ]
+        },
+        "4": {
+          "batch_size": 4,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 8,
+          "total_tokens": 4170,
+          "total_wall_s": 46.0912,
+          "agg_tps": 90.47,
+          "per_req_tps": 22.62,
+          "ttft_mean_ms": 252.65,
+          "ttft_p50_ms": 272.39,
+          "ttft_p95_ms": 282.33,
+          "e2e_mean_ms": 5761.41,
+          "e2e_p50_ms": 5934.37,
+          "e2e_p95_ms": 7081.52,
+          "spec_metrics": {
+            "num_drafts": 1262.0,
+            "num_draft_tokens": 10096.0,
+            "num_accepted_tokens": 2977.0,
+            "tau": 3.359,
+            "token_accept_rate": 0.2949,
+            "accepted_per_pos": {
+              "0": 909.0,
+              "1": 655.0,
+              "2": 433.0,
+              "3": 337.0,
+              "4": 246.0,
+              "5": 170.0,
+              "6": 131.0,
+              "7": 96.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": null,
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 4,
+              "tokens": 519,
+              "wall_s": 6.14525,
+              "tps": 84.46,
+              "mean_ttft_ms": 214.75,
+              "p95_e2e_ms": 6145.25
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 4,
+              "tokens": 530,
+              "wall_s": 5.58599,
+              "tps": 94.88,
+              "mean_ttft_ms": 260.85,
+              "p95_e2e_ms": 5585.99
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 4,
+              "tokens": 526,
+              "wall_s": 5.13795,
+              "tps": 102.38,
+              "mean_ttft_ms": 280.42,
+              "p95_e2e_ms": 5137.95
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 4,
+              "tokens": 520,
+              "wall_s": 6.13913,
+              "tps": 84.7,
+              "mean_ttft_ms": 281.26,
+              "p95_e2e_ms": 6139.13
+            },
+            {
+              "wave_idx": 4,
+              "batch_size": 4,
+              "tokens": 525,
+              "wall_s": 5.96714,
+              "tps": 87.98,
+              "mean_ttft_ms": 281.44,
+              "p95_e2e_ms": 5967.14
+            },
+            {
+              "wave_idx": 5,
+              "batch_size": 4,
+              "tokens": 490,
+              "wall_s": 7.08152,
+              "tps": 69.19,
+              "mean_ttft_ms": 200.22,
+              "p95_e2e_ms": 7081.52
+            },
+            {
+              "wave_idx": 6,
+              "batch_size": 4,
+              "tokens": 549,
+              "wall_s": 5.90159,
+              "tps": 93.03,
+              "mean_ttft_ms": 222.7,
+              "p95_e2e_ms": 5901.59
+            },
+            {
+              "wave_idx": 7,
+              "batch_size": 4,
+              "tokens": 511,
+              "wall_s": 4.13268,
+              "tps": 123.65,
+              "mean_ttft_ms": 279.58,
+              "p95_e2e_ms": 4132.68
+            }
+          ]
+        },
+        "8": {
+          "batch_size": 8,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 4,
+          "total_tokens": 4170,
+          "total_wall_s": 25.4266,
+          "agg_tps": 164.0,
+          "per_req_tps": 20.5,
+          "ttft_mean_ms": 347.47,
+          "ttft_p50_ms": 362.25,
+          "ttft_p95_ms": 387.06,
+          "e2e_mean_ms": 6356.64,
+          "e2e_p50_ms": 6369.44,
+          "e2e_p95_ms": 6461.78,
+          "spec_metrics": {
+            "num_drafts": 1272.0,
+            "num_draft_tokens": 10176.0,
+            "num_accepted_tokens": 2958.0,
+            "tau": 3.3255,
+            "token_accept_rate": 0.2907,
+            "accepted_per_pos": {
+              "0": 917.0,
+              "1": 661.0,
+              "2": 442.0,
+              "3": 329.0,
+              "4": 237.0,
+              "5": 161.0,
+              "6": 123.0,
+              "7": 88.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": null,
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 8,
+              "tokens": 1049,
+              "wall_s": 6.46178,
+              "tps": 162.34,
+              "mean_ttft_ms": 330.77,
+              "p95_e2e_ms": 6461.78
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 8,
+              "tokens": 1046,
+              "wall_s": 6.45301,
+              "tps": 162.09,
+              "mean_ttft_ms": 345.94,
+              "p95_e2e_ms": 6453.01
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 8,
+              "tokens": 1015,
+              "wall_s": 6.28586,
+              "tps": 161.47,
+              "mean_ttft_ms": 361.05,
+              "p95_e2e_ms": 6285.86
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 8,
+              "tokens": 1060,
+              "wall_s": 6.22591,
+              "tps": 170.26,
+              "mean_ttft_ms": 352.11,
+              "p95_e2e_ms": 6225.91
+            }
+          ]
+        }
+      }
+    },
+    "eagle3_k5": {
+      "mode": "eagle3_k5",
+      "speculative_config": {
+        "method": "eagle3",
+        "model": "Tengyunw/qwen3_8b_eagle3",
+        "num_speculative_tokens": 5
+      },
+      "engine_init_s": 120.26,
+      "by_batch": {
+        "1": {
+          "batch_size": 1,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 32,
+          "total_tokens": 4170,
+          "total_wall_s": 109.2342,
+          "agg_tps": 38.17,
+          "per_req_tps": 38.17,
+          "ttft_mean_ms": 146.17,
+          "ttft_p50_ms": 160.0,
+          "ttft_p95_ms": 181.19,
+          "e2e_mean_ms": 3413.57,
+          "e2e_p50_ms": 3026.49,
+          "e2e_p95_ms": 5224.39,
+          "spec_metrics": {
+            "num_drafts": 1357.0,
+            "num_draft_tokens": 6785.0,
+            "num_accepted_tokens": 2859.0,
+            "tau": 3.1069,
+            "token_accept_rate": 0.4214,
+            "accepted_per_pos": {
+              "0": 992.0,
+              "1": 724.0,
+              "2": 495.0,
+              "3": 375.0,
+              "4": 273.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": {
+            "code_edit": {
+              "n": 8,
+              "tokens": 686,
+              "wall_s": 19.1196,
+              "tps": 35.88
+            },
+            "structured_json": {
+              "n": 8,
+              "tokens": 924,
+              "wall_s": 20.5178,
+              "tps": 45.03
+            },
+            "codegen": {
+              "n": 8,
+              "tokens": 1280,
+              "wall_s": 38.9984,
+              "tps": 32.82
+            },
+            "gsm8k": {
+              "n": 8,
+              "tokens": 1280,
+              "wall_s": 30.5984,
+              "tps": 41.83
+            }
+          },
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 1,
+              "tokens": 65,
+              "wall_s": 1.92601,
+              "tps": 33.75,
+              "mean_ttft_ms": 76.18,
+              "p95_e2e_ms": 1926.01
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 1,
+              "tokens": 134,
+              "wall_s": 2.96399,
+              "tps": 45.21,
+              "mean_ttft_ms": 182.64,
+              "p95_e2e_ms": 2963.99
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.39703,
+              "tps": 29.65,
+              "mean_ttft_ms": 160.3,
+              "p95_e2e_ms": 5397.03
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.15484,
+              "tps": 38.51,
+              "mean_ttft_ms": 150.39,
+              "p95_e2e_ms": 4154.84
+            },
+            {
+              "wave_idx": 4,
+              "batch_size": 1,
+              "tokens": 104,
+              "wall_s": 2.71653,
+              "tps": 38.28,
+              "mean_ttft_ms": 168.9,
+              "p95_e2e_ms": 2716.53
+            },
+            {
+              "wave_idx": 5,
+              "batch_size": 1,
+              "tokens": 106,
+              "wall_s": 2.49799,
+              "tps": 42.43,
+              "mean_ttft_ms": 181.24,
+              "p95_e2e_ms": 2497.99
+            },
+            {
+              "wave_idx": 6,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.77948,
+              "tps": 33.48,
+              "mean_ttft_ms": 159.97,
+              "p95_e2e_ms": 4779.48
+            },
+            {
+              "wave_idx": 7,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.70203,
+              "tps": 43.22,
+              "mean_ttft_ms": 160.48,
+              "p95_e2e_ms": 3702.03
+            },
+            {
+              "wave_idx": 8,
+              "batch_size": 1,
+              "tokens": 83,
+              "wall_s": 2.23547,
+              "tps": 37.13,
+              "mean_ttft_ms": 152.6,
+              "p95_e2e_ms": 2235.47
+            },
+            {
+              "wave_idx": 9,
+              "batch_size": 1,
+              "tokens": 123,
+              "wall_s": 2.34285,
+              "tps": 52.5,
+              "mean_ttft_ms": 180.75,
+              "p95_e2e_ms": 2342.85
+            },
+            {
+              "wave_idx": 10,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.70059,
+              "tps": 34.04,
+              "mean_ttft_ms": 159.92,
+              "p95_e2e_ms": 4700.59
+            },
+            {
+              "wave_idx": 11,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.15196,
+              "tps": 38.54,
+              "mean_ttft_ms": 149.46,
+              "p95_e2e_ms": 4151.96
+            },
+            {
+              "wave_idx": 12,
+              "batch_size": 1,
+              "tokens": 63,
+              "wall_s": 2.08801,
+              "tps": 30.17,
+              "mean_ttft_ms": 162.3,
+              "p95_e2e_ms": 2088.01
+            },
+            {
+              "wave_idx": 13,
+              "batch_size": 1,
+              "tokens": 137,
+              "wall_s": 2.72926,
+              "tps": 50.2,
+              "mean_ttft_ms": 181.02,
+              "p95_e2e_ms": 2729.26
+            },
+            {
+              "wave_idx": 14,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.3934,
+              "tps": 29.67,
+              "mean_ttft_ms": 160.06,
+              "p95_e2e_ms": 5393.4
+            },
+            {
+              "wave_idx": 15,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.01019,
+              "tps": 53.15,
+              "mean_ttft_ms": 84.51,
+              "p95_e2e_ms": 3010.19
+            },
+            {
+              "wave_idx": 16,
+              "batch_size": 1,
+              "tokens": 104,
+              "wall_s": 2.33046,
+              "tps": 44.63,
+              "mean_ttft_ms": 169.13,
+              "p95_e2e_ms": 2330.46
+            },
+            {
+              "wave_idx": 17,
+              "batch_size": 1,
+              "tokens": 101,
+              "wall_s": 2.41748,
+              "tps": 41.78,
+              "mean_ttft_ms": 179.48,
+              "p95_e2e_ms": 2417.48
+            },
+            {
+              "wave_idx": 18,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.00837,
+              "tps": 31.95,
+              "mean_ttft_ms": 159.94,
+              "p95_e2e_ms": 5008.37
+            },
+            {
+              "wave_idx": 19,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.85444,
+              "tps": 41.51,
+              "mean_ttft_ms": 83.19,
+              "p95_e2e_ms": 3854.44
+            },
+            {
+              "wave_idx": 20,
+              "batch_size": 1,
+              "tokens": 65,
+              "wall_s": 1.77012,
+              "tps": 36.72,
+              "mean_ttft_ms": 151.94,
+              "p95_e2e_ms": 1770.12
+            },
+            {
+              "wave_idx": 21,
+              "batch_size": 1,
+              "tokens": 105,
+              "wall_s": 2.57203,
+              "tps": 40.82,
+              "mean_ttft_ms": 179.18,
+              "p95_e2e_ms": 2572.03
+            },
+            {
+              "wave_idx": 22,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.00948,
+              "tps": 31.94,
+              "mean_ttft_ms": 159.99,
+              "p95_e2e_ms": 5009.48
+            },
+            {
+              "wave_idx": 23,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.39335,
+              "tps": 36.42,
+              "mean_ttft_ms": 83.05,
+              "p95_e2e_ms": 4393.35
+            },
+            {
+              "wave_idx": 24,
+              "batch_size": 1,
+              "tokens": 116,
+              "wall_s": 3.03614,
+              "tps": 38.21,
+              "mean_ttft_ms": 103.21,
+              "p95_e2e_ms": 3036.14
+            },
+            {
+              "wave_idx": 25,
+              "batch_size": 1,
+              "tokens": 113,
+              "wall_s": 2.18848,
+              "tps": 51.63,
+              "mean_ttft_ms": 180.07,
+              "p95_e2e_ms": 2188.48
+            },
+            {
+              "wave_idx": 26,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.08612,
+              "tps": 31.46,
+              "mean_ttft_ms": 160.33,
+              "p95_e2e_ms": 5086.12
+            },
+            {
+              "wave_idx": 27,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.16632,
+              "tps": 38.4,
+              "mean_ttft_ms": 84.72,
+              "p95_e2e_ms": 4166.32
+            },
+            {
+              "wave_idx": 28,
+              "batch_size": 1,
+              "tokens": 86,
+              "wall_s": 3.01685,
+              "tps": 28.51,
+              "mean_ttft_ms": 86.77,
+              "p95_e2e_ms": 3016.85
+            },
+            {
+              "wave_idx": 29,
+              "batch_size": 1,
+              "tokens": 105,
+              "wall_s": 2.80567,
+              "tps": 37.42,
+              "mean_ttft_ms": 181.15,
+              "p95_e2e_ms": 2805.67
+            },
+            {
+              "wave_idx": 30,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.62394,
+              "tps": 44.15,
+              "mean_ttft_ms": 160.0,
+              "p95_e2e_ms": 3623.94
+            },
+            {
+              "wave_idx": 31,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.1653,
+              "tps": 50.55,
+              "mean_ttft_ms": 84.46,
+              "p95_e2e_ms": 3165.3
+            }
+          ]
+        },
+        "4": {
+          "batch_size": 4,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 8,
+          "total_tokens": 4170,
+          "total_wall_s": 43.3619,
+          "agg_tps": 96.17,
+          "per_req_tps": 24.04,
+          "ttft_mean_ms": 222.8,
+          "ttft_p50_ms": 250.2,
+          "ttft_p95_ms": 266.56,
+          "e2e_mean_ms": 5420.24,
+          "e2e_p50_ms": 5506.32,
+          "e2e_p95_ms": 6377.32,
+          "spec_metrics": {
+            "num_drafts": 1369.0,
+            "num_draft_tokens": 6845.0,
+            "num_accepted_tokens": 2845.0,
+            "tau": 3.0782,
+            "token_accept_rate": 0.4156,
+            "accepted_per_pos": {
+              "0": 990.0,
+              "1": 720.0,
+              "2": 490.0,
+              "3": 373.0,
+              "4": 272.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": null,
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 4,
+              "tokens": 519,
+              "wall_s": 5.80142,
+              "tps": 89.46,
+              "mean_ttft_ms": 192.61,
+              "p95_e2e_ms": 5801.42
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 4,
+              "tokens": 530,
+              "wall_s": 5.18184,
+              "tps": 102.28,
+              "mean_ttft_ms": 250.87,
+              "p95_e2e_ms": 5181.84
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 4,
+              "tokens": 526,
+              "wall_s": 5.09349,
+              "tps": 103.27,
+              "mean_ttft_ms": 260.42,
+              "p95_e2e_ms": 5093.49
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 4,
+              "tokens": 520,
+              "wall_s": 5.86266,
+              "tps": 88.7,
+              "mean_ttft_ms": 251.49,
+              "p95_e2e_ms": 5862.66
+            },
+            {
+              "wave_idx": 4,
+              "batch_size": 4,
+              "tokens": 525,
+              "wall_s": 5.40797,
+              "tps": 97.08,
+              "mean_ttft_ms": 226.2,
+              "p95_e2e_ms": 5407.97
+            },
+            {
+              "wave_idx": 5,
+              "batch_size": 4,
+              "tokens": 490,
+              "wall_s": 6.37732,
+              "tps": 76.83,
+              "mean_ttft_ms": 185.72,
+              "p95_e2e_ms": 6377.32
+            },
+            {
+              "wave_idx": 6,
+              "batch_size": 4,
+              "tokens": 549,
+              "wall_s": 5.60466,
+              "tps": 97.95,
+              "mean_ttft_ms": 213.88,
+              "p95_e2e_ms": 5604.66
+            },
+            {
+              "wave_idx": 7,
+              "batch_size": 4,
+              "tokens": 511,
+              "wall_s": 4.03255,
+              "tps": 126.72,
+              "mean_ttft_ms": 201.21,
+              "p95_e2e_ms": 4032.55
+            }
+          ]
+        },
+        "8": {
+          "batch_size": 8,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 4,
+          "total_tokens": 4170,
+          "total_wall_s": 24.7407,
+          "agg_tps": 168.55,
+          "per_req_tps": 21.07,
+          "ttft_mean_ms": 323.66,
+          "ttft_p50_ms": 344.24,
+          "ttft_p95_ms": 363.34,
+          "e2e_mean_ms": 6185.17,
+          "e2e_p50_ms": 6088.98,
+          "e2e_p95_ms": 6724.63,
+          "spec_metrics": {
+            "num_drafts": 1370.0,
+            "num_draft_tokens": 6850.0,
+            "num_accepted_tokens": 2839.0,
+            "tau": 3.0723,
+            "token_accept_rate": 0.4145,
+            "accepted_per_pos": {
+              "0": 993.0,
+              "1": 713.0,
+              "2": 488.0,
+              "3": 373.0,
+              "4": 272.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": null,
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 8,
+              "tokens": 1049,
+              "wall_s": 6.09146,
+              "tps": 172.21,
+              "mean_ttft_ms": 310.93,
+              "p95_e2e_ms": 6091.46
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 8,
+              "tokens": 1046,
+              "wall_s": 6.0865,
+              "tps": 171.86,
+              "mean_ttft_ms": 339.15,
+              "p95_e2e_ms": 6086.5
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 8,
+              "tokens": 1015,
+              "wall_s": 6.72463,
+              "tps": 150.94,
+              "mean_ttft_ms": 315.83,
+              "p95_e2e_ms": 6724.63
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 8,
+              "tokens": 1060,
+              "wall_s": 5.8381,
+              "tps": 181.57,
+              "mean_ttft_ms": 328.73,
+              "p95_e2e_ms": 5838.1
+            }
+          ]
+        }
+      }
+    },
+    "eagle3_k16": {
+      "mode": "eagle3_k16",
+      "speculative_config": {
+        "method": "eagle3",
+        "model": "Tengyunw/qwen3_8b_eagle3",
+        "num_speculative_tokens": 16
+      },
+      "engine_init_s": 124.39,
+      "by_batch": {
+        "1": {
+          "batch_size": 1,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 32,
+          "total_tokens": 4170,
+          "total_wall_s": 144.6939,
+          "agg_tps": 28.82,
+          "per_req_tps": 28.82,
+          "ttft_mean_ms": 211.99,
+          "ttft_p50_ms": 226.98,
+          "ttft_p95_ms": 248.7,
+          "e2e_mean_ms": 4521.68,
+          "e2e_p50_ms": 3760.42,
+          "e2e_p95_ms": 7368.68,
+          "spec_metrics": {
+            "num_drafts": 1214.0,
+            "num_draft_tokens": 19424.0,
+            "num_accepted_tokens": 3029.0,
+            "tau": 3.4951,
+            "token_accept_rate": 0.1559,
+            "accepted_per_pos": {
+              "0": 868.0,
+              "1": 619.0,
+              "2": 417.0,
+              "3": 319.0,
+              "4": 233.0,
+              "5": 165.0,
+              "6": 124.0,
+              "7": 88.0,
+              "8": 65.0,
+              "9": 43.0,
+              "10": 28.0,
+              "11": 22.0,
+              "12": 15.0,
+              "13": 9.0,
+              "14": 9.0,
+              "15": 5.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": {
+            "code_edit": {
+              "n": 8,
+              "tokens": 686,
+              "wall_s": 25.0734,
+              "tps": 27.36
+            },
+            "structured_json": {
+              "n": 8,
+              "tokens": 924,
+              "wall_s": 25.203,
+              "tps": 36.66
+            },
+            "codegen": {
+              "n": 8,
+              "tokens": 1280,
+              "wall_s": 55.1799,
+              "tps": 23.2
+            },
+            "gsm8k": {
+              "n": 8,
+              "tokens": 1280,
+              "wall_s": 39.2377,
+              "tps": 32.62
+            }
+          },
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 1,
+              "tokens": 65,
+              "wall_s": 2.46366,
+              "tps": 26.38,
+              "mean_ttft_ms": 76.59,
+              "p95_e2e_ms": 2463.66
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 1,
+              "tokens": 134,
+              "wall_s": 3.66472,
+              "tps": 36.56,
+              "mean_ttft_ms": 248.81,
+              "p95_e2e_ms": 3664.72
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 7.49583,
+              "tps": 21.35,
+              "mean_ttft_ms": 226.94,
+              "p95_e2e_ms": 7495.83
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.63513,
+              "tps": 28.39,
+              "mean_ttft_ms": 186.38,
+              "p95_e2e_ms": 5635.13
+            },
+            {
+              "wave_idx": 4,
+              "batch_size": 1,
+              "tokens": 104,
+              "wall_s": 3.61912,
+              "tps": 28.74,
+              "mean_ttft_ms": 206.15,
+              "p95_e2e_ms": 3619.12
+            },
+            {
+              "wave_idx": 5,
+              "batch_size": 1,
+              "tokens": 106,
+              "wall_s": 3.09181,
+              "tps": 34.28,
+              "mean_ttft_ms": 247.27,
+              "p95_e2e_ms": 3091.81
+            },
+            {
+              "wave_idx": 6,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 6.81163,
+              "tps": 23.49,
+              "mean_ttft_ms": 226.73,
+              "p95_e2e_ms": 6811.63
+            },
+            {
+              "wave_idx": 7,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.53784,
+              "tps": 35.26,
+              "mean_ttft_ms": 227.35,
+              "p95_e2e_ms": 4537.84
+            },
+            {
+              "wave_idx": 8,
+              "batch_size": 1,
+              "tokens": 83,
+              "wall_s": 2.95534,
+              "tps": 28.08,
+              "mean_ttft_ms": 230.47,
+              "p95_e2e_ms": 2955.34
+            },
+            {
+              "wave_idx": 9,
+              "batch_size": 1,
+              "tokens": 123,
+              "wall_s": 2.9775,
+              "tps": 41.31,
+              "mean_ttft_ms": 247.34,
+              "p95_e2e_ms": 2977.5
+            },
+            {
+              "wave_idx": 10,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 6.92394,
+              "tps": 23.11,
+              "mean_ttft_ms": 226.93,
+              "p95_e2e_ms": 6923.94
+            },
+            {
+              "wave_idx": 11,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.22036,
+              "tps": 30.65,
+              "mean_ttft_ms": 227.14,
+              "p95_e2e_ms": 5220.36
+            },
+            {
+              "wave_idx": 12,
+              "batch_size": 1,
+              "tokens": 63,
+              "wall_s": 2.84106,
+              "tps": 22.17,
+              "mean_ttft_ms": 229.18,
+              "p95_e2e_ms": 2841.06
+            },
+            {
+              "wave_idx": 13,
+              "batch_size": 1,
+              "tokens": 137,
+              "wall_s": 2.98113,
+              "tps": 45.96,
+              "mean_ttft_ms": 248.68,
+              "p95_e2e_ms": 2981.13
+            },
+            {
+              "wave_idx": 14,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 7.49242,
+              "tps": 21.35,
+              "mean_ttft_ms": 227.01,
+              "p95_e2e_ms": 7492.42
+            },
+            {
+              "wave_idx": 15,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.29281,
+              "tps": 48.59,
+              "mean_ttft_ms": 228.28,
+              "p95_e2e_ms": 3292.81
+            },
+            {
+              "wave_idx": 16,
+              "batch_size": 1,
+              "tokens": 104,
+              "wall_s": 2.93809,
+              "tps": 35.4,
+              "mean_ttft_ms": 207.23,
+              "p95_e2e_ms": 2938.09
+            },
+            {
+              "wave_idx": 17,
+              "batch_size": 1,
+              "tokens": 101,
+              "wall_s": 2.86686,
+              "tps": 35.23,
+              "mean_ttft_ms": 248.67,
+              "p95_e2e_ms": 2866.86
+            },
+            {
+              "wave_idx": 18,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 7.26744,
+              "tps": 22.02,
+              "mean_ttft_ms": 227.08,
+              "p95_e2e_ms": 7267.44
+            },
+            {
+              "wave_idx": 19,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.11098,
+              "tps": 31.31,
+              "mean_ttft_ms": 226.94,
+              "p95_e2e_ms": 5110.98
+            },
+            {
+              "wave_idx": 20,
+              "batch_size": 1,
+              "tokens": 65,
+              "wall_s": 2.04785,
+              "tps": 31.74,
+              "mean_ttft_ms": 116.28,
+              "p95_e2e_ms": 2047.85
+            },
+            {
+              "wave_idx": 21,
+              "batch_size": 1,
+              "tokens": 105,
+              "wall_s": 3.43535,
+              "tps": 30.56,
+              "mean_ttft_ms": 248.72,
+              "p95_e2e_ms": 3435.35
+            },
+            {
+              "wave_idx": 22,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 7.15315,
+              "tps": 22.37,
+              "mean_ttft_ms": 226.75,
+              "p95_e2e_ms": 7153.15
+            },
+            {
+              "wave_idx": 23,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 6.13148,
+              "tps": 26.09,
+              "mean_ttft_ms": 226.84,
+              "p95_e2e_ms": 6131.48
+            },
+            {
+              "wave_idx": 24,
+              "batch_size": 1,
+              "tokens": 116,
+              "wall_s": 3.77475,
+              "tps": 30.73,
+              "mean_ttft_ms": 134.55,
+              "p95_e2e_ms": 3774.75
+            },
+            {
+              "wave_idx": 25,
+              "batch_size": 1,
+              "tokens": 113,
+              "wall_s": 2.63914,
+              "tps": 42.82,
+              "mean_ttft_ms": 248.3,
+              "p95_e2e_ms": 2639.14
+            },
+            {
+              "wave_idx": 26,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 7.15316,
+              "tps": 22.37,
+              "mean_ttft_ms": 226.75,
+              "p95_e2e_ms": 7153.16
+            },
+            {
+              "wave_idx": 27,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.56296,
+              "tps": 28.76,
+              "mean_ttft_ms": 228.32,
+              "p95_e2e_ms": 5562.96
+            },
+            {
+              "wave_idx": 28,
+              "batch_size": 1,
+              "tokens": 86,
+              "wall_s": 4.43354,
+              "tps": 19.4,
+              "mean_ttft_ms": 116.81,
+              "p95_e2e_ms": 4433.54
+            },
+            {
+              "wave_idx": 29,
+              "batch_size": 1,
+              "tokens": 105,
+              "wall_s": 3.54644,
+              "tps": 29.61,
+              "mean_ttft_ms": 247.6,
+              "p95_e2e_ms": 3546.44
+            },
+            {
+              "wave_idx": 30,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.88228,
+              "tps": 32.77,
+              "mean_ttft_ms": 226.84,
+              "p95_e2e_ms": 4882.28
+            },
+            {
+              "wave_idx": 31,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.7461,
+              "tps": 42.71,
+              "mean_ttft_ms": 114.75,
+              "p95_e2e_ms": 3746.1
+            }
+          ]
+        },
+        "4": {
+          "batch_size": 4,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 8,
+          "total_tokens": 4170,
+          "total_wall_s": 57.9886,
+          "agg_tps": 71.91,
+          "per_req_tps": 17.98,
+          "ttft_mean_ms": 302.4,
+          "ttft_p50_ms": 316.26,
+          "ttft_p95_ms": 333.5,
+          "e2e_mean_ms": 7248.57,
+          "e2e_p50_ms": 7596.52,
+          "e2e_p95_ms": 8480.32,
+          "spec_metrics": {
+            "num_drafts": 1209.0,
+            "num_draft_tokens": 19344.0,
+            "num_accepted_tokens": 3029.0,
+            "tau": 3.5054,
+            "token_accept_rate": 0.1566,
+            "accepted_per_pos": {
+              "0": 860.0,
+              "1": 619.0,
+              "2": 412.0,
+              "3": 315.0,
+              "4": 233.0,
+              "5": 166.0,
+              "6": 126.0,
+              "7": 92.0,
+              "8": 67.0,
+              "9": 46.0,
+              "10": 31.0,
+              "11": 23.0,
+              "12": 15.0,
+              "13": 9.0,
+              "14": 9.0,
+              "15": 6.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": null,
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 4,
+              "tokens": 519,
+              "wall_s": 7.7568,
+              "tps": 66.91,
+              "mean_ttft_ms": 215.3,
+              "p95_e2e_ms": 7756.8
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 4,
+              "tokens": 530,
+              "wall_s": 7.07929,
+              "tps": 74.87,
+              "mean_ttft_ms": 288.53,
+              "p95_e2e_ms": 7079.29
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 4,
+              "tokens": 526,
+              "wall_s": 6.79166,
+              "tps": 77.45,
+              "mean_ttft_ms": 329.83,
+              "p95_e2e_ms": 6791.66
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 4,
+              "tokens": 520,
+              "wall_s": 7.71707,
+              "tps": 67.38,
+              "mean_ttft_ms": 289.66,
+              "p95_e2e_ms": 7717.07
+            },
+            {
+              "wave_idx": 4,
+              "batch_size": 4,
+              "tokens": 525,
+              "wall_s": 7.58851,
+              "tps": 69.18,
+              "mean_ttft_ms": 329.95,
+              "p95_e2e_ms": 7588.51
+            },
+            {
+              "wave_idx": 5,
+              "batch_size": 4,
+              "tokens": 490,
+              "wall_s": 8.48032,
+              "tps": 57.78,
+              "mean_ttft_ms": 303.43,
+              "p95_e2e_ms": 8480.32
+            },
+            {
+              "wave_idx": 6,
+              "batch_size": 4,
+              "tokens": 549,
+              "wall_s": 7.60453,
+              "tps": 72.19,
+              "mean_ttft_ms": 333.73,
+              "p95_e2e_ms": 7604.53
+            },
+            {
+              "wave_idx": 7,
+              "batch_size": 4,
+              "tokens": 511,
+              "wall_s": 4.97037,
+              "tps": 102.81,
+              "mean_ttft_ms": 328.74,
+              "p95_e2e_ms": 4970.37
+            }
+          ]
+        },
+        "8": {
+          "batch_size": 8,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 4,
+          "total_tokens": 4170,
+          "total_wall_s": 33.369,
+          "agg_tps": 124.97,
+          "per_req_tps": 15.62,
+          "ttft_mean_ms": 382.49,
+          "ttft_p50_ms": 381.77,
+          "ttft_p95_ms": 416.51,
+          "e2e_mean_ms": 8342.25,
+          "e2e_p50_ms": 8390.79,
+          "e2e_p95_ms": 8496.44,
+          "spec_metrics": {
+            "num_drafts": 1215.0,
+            "num_draft_tokens": 19440.0,
+            "num_accepted_tokens": 3037.0,
+            "tau": 3.4996,
+            "token_accept_rate": 0.1562,
+            "accepted_per_pos": {
+              "0": 871.0,
+              "1": 622.0,
+              "2": 417.0,
+              "3": 315.0,
+              "4": 233.0,
+              "5": 167.0,
+              "6": 123.0,
+              "7": 88.0,
+              "8": 65.0,
+              "9": 45.0,
+              "10": 30.0,
+              "11": 23.0,
+              "12": 16.0,
+              "13": 8.0,
+              "14": 8.0,
+              "15": 6.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": null,
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 8,
+              "tokens": 1049,
+              "wall_s": 8.49644,
+              "tps": 123.46,
+              "mean_ttft_ms": 363.08,
+              "p95_e2e_ms": 8496.44
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 8,
+              "tokens": 1046,
+              "wall_s": 8.46032,
+              "tps": 123.64,
+              "mean_ttft_ms": 372.52,
+              "p95_e2e_ms": 8460.32
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 8,
+              "tokens": 1015,
+              "wall_s": 8.32126,
+              "tps": 121.98,
+              "mean_ttft_ms": 415.13,
+              "p95_e2e_ms": 8321.26
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 8,
+              "tokens": 1060,
+              "wall_s": 8.09097,
+              "tps": 131.01,
+              "mean_ttft_ms": 379.22,
+              "p95_e2e_ms": 8090.97
+            }
+          ]
+        }
+      }
+    },
+    "llr_eagle3_k8": {
+      "mode": "llr_eagle3_k8",
+      "speculative_config": {
+        "method": "llr_eagle3",
+        "model": "Tengyunw/qwen3_8b_eagle3",
+        "num_speculative_tokens": 8,
+        "speculator_options": {
+          "eagle_steps": 4
+        }
+      },
+      "engine_init_s": 130.35,
+      "by_batch": {
+        "1": {
+          "batch_size": 1,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 32,
+          "total_tokens": 4170,
+          "total_wall_s": 95.2586,
+          "agg_tps": 43.78,
+          "per_req_tps": 43.78,
+          "ttft_mean_ms": 166.4,
+          "ttft_p50_ms": 157.37,
+          "ttft_p95_ms": 224.49,
+          "e2e_mean_ms": 2976.83,
+          "e2e_p50_ms": 2985.06,
+          "e2e_p95_ms": 4976.43,
+          "spec_metrics": {
+            "num_drafts": 1253.0,
+            "num_draft_tokens": 10024.0,
+            "num_accepted_tokens": 2931.0,
+            "tau": 3.3392,
+            "token_accept_rate": 0.2924,
+            "accepted_per_pos": {
+              "0": 881.0,
+              "1": 605.0,
+              "2": 440.0,
+              "3": 348.0,
+              "4": 224.0,
+              "5": 173.0,
+              "6": 141.0,
+              "7": 119.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": {
+            "code_edit": {
+              "n": 8,
+              "tokens": 686,
+              "wall_s": 13.6252,
+              "tps": 50.35
+            },
+            "structured_json": {
+              "n": 8,
+              "tokens": 924,
+              "wall_s": 12.029,
+              "tps": 76.81
+            },
+            "codegen": {
+              "n": 8,
+              "tokens": 1280,
+              "wall_s": 38.4824,
+              "tps": 33.26
+            },
+            "gsm8k": {
+              "n": 8,
+              "tokens": 1280,
+              "wall_s": 31.1219,
+              "tps": 41.13
+            }
+          },
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 1,
+              "tokens": 65,
+              "wall_s": 1.23703,
+              "tps": 52.55,
+              "mean_ttft_ms": 158.01,
+              "p95_e2e_ms": 1237.03
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 1,
+              "tokens": 134,
+              "wall_s": 2.34613,
+              "tps": 57.12,
+              "mean_ttft_ms": 180.05,
+              "p95_e2e_ms": 2346.13
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.88,
+              "tps": 32.79,
+              "mean_ttft_ms": 157.4,
+              "p95_e2e_ms": 4880.0
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.10948,
+              "tps": 38.93,
+              "mean_ttft_ms": 221.29,
+              "p95_e2e_ms": 4109.48
+            },
+            {
+              "wave_idx": 4,
+              "batch_size": 1,
+              "tokens": 104,
+              "wall_s": 2.45963,
+              "tps": 42.28,
+              "mean_ttft_ms": 235.86,
+              "p95_e2e_ms": 2459.63
+            },
+            {
+              "wave_idx": 5,
+              "batch_size": 1,
+              "tokens": 106,
+              "wall_s": 1.49513,
+              "tps": 70.9,
+              "mean_ttft_ms": 174.25,
+              "p95_e2e_ms": 1495.13
+            },
+            {
+              "wave_idx": 6,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.02648,
+              "tps": 31.83,
+              "mean_ttft_ms": 157.35,
+              "p95_e2e_ms": 5026.48
+            },
+            {
+              "wave_idx": 7,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.56929,
+              "tps": 44.83,
+              "mean_ttft_ms": 151.38,
+              "p95_e2e_ms": 3569.29
+            },
+            {
+              "wave_idx": 8,
+              "batch_size": 1,
+              "tokens": 83,
+              "wall_s": 1.42673,
+              "tps": 58.18,
+              "mean_ttft_ms": 154.99,
+              "p95_e2e_ms": 1426.73
+            },
+            {
+              "wave_idx": 9,
+              "batch_size": 1,
+              "tokens": 123,
+              "wall_s": 1.35761,
+              "tps": 90.6,
+              "mean_ttft_ms": 172.96,
+              "p95_e2e_ms": 1357.61
+            },
+            {
+              "wave_idx": 10,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.23335,
+              "tps": 30.57,
+              "mean_ttft_ms": 157.2,
+              "p95_e2e_ms": 5233.35
+            },
+            {
+              "wave_idx": 11,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.12996,
+              "tps": 38.74,
+              "mean_ttft_ms": 150.7,
+              "p95_e2e_ms": 4129.96
+            },
+            {
+              "wave_idx": 12,
+              "batch_size": 1,
+              "tokens": 63,
+              "wall_s": 1.44952,
+              "tps": 43.46,
+              "mean_ttft_ms": 153.21,
+              "p95_e2e_ms": 1449.52
+            },
+            {
+              "wave_idx": 13,
+              "batch_size": 1,
+              "tokens": 137,
+              "wall_s": 1.47597,
+              "tps": 92.82,
+              "mean_ttft_ms": 167.86,
+              "p95_e2e_ms": 1475.97
+            },
+            {
+              "wave_idx": 14,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.76698,
+              "tps": 33.56,
+              "mean_ttft_ms": 150.88,
+              "p95_e2e_ms": 4766.98
+            },
+            {
+              "wave_idx": 15,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.5105,
+              "tps": 45.58,
+              "mean_ttft_ms": 159.11,
+              "p95_e2e_ms": 3510.5
+            },
+            {
+              "wave_idx": 16,
+              "batch_size": 1,
+              "tokens": 104,
+              "wall_s": 1.62544,
+              "tps": 63.98,
+              "mean_ttft_ms": 228.4,
+              "p95_e2e_ms": 1625.44
+            },
+            {
+              "wave_idx": 17,
+              "batch_size": 1,
+              "tokens": 101,
+              "wall_s": 1.39939,
+              "tps": 72.17,
+              "mean_ttft_ms": 166.56,
+              "p95_e2e_ms": 1399.39
+            },
+            {
+              "wave_idx": 18,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.93547,
+              "tps": 32.42,
+              "mean_ttft_ms": 145.77,
+              "p95_e2e_ms": 4935.47
+            },
+            {
+              "wave_idx": 19,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.29596,
+              "tps": 37.24,
+              "mean_ttft_ms": 146.17,
+              "p95_e2e_ms": 4295.96
+            },
+            {
+              "wave_idx": 20,
+              "batch_size": 1,
+              "tokens": 65,
+              "wall_s": 1.22727,
+              "tps": 52.96,
+              "mean_ttft_ms": 154.01,
+              "p95_e2e_ms": 1227.27
+            },
+            {
+              "wave_idx": 21,
+              "batch_size": 1,
+              "tokens": 105,
+              "wall_s": 1.41345,
+              "tps": 74.29,
+              "mean_ttft_ms": 166.94,
+              "p95_e2e_ms": 1413.45
+            },
+            {
+              "wave_idx": 22,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.71209,
+              "tps": 33.96,
+              "mean_ttft_ms": 150.22,
+              "p95_e2e_ms": 4712.09
+            },
+            {
+              "wave_idx": 23,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.01892,
+              "tps": 39.81,
+              "mean_ttft_ms": 150.58,
+              "p95_e2e_ms": 4018.92
+            },
+            {
+              "wave_idx": 24,
+              "batch_size": 1,
+              "tokens": 116,
+              "wall_s": 2.0985,
+              "tps": 55.28,
+              "mean_ttft_ms": 166.68,
+              "p95_e2e_ms": 2098.5
+            },
+            {
+              "wave_idx": 25,
+              "batch_size": 1,
+              "tokens": 113,
+              "wall_s": 1.27083,
+              "tps": 88.92,
+              "mean_ttft_ms": 166.36,
+              "p95_e2e_ms": 1270.83
+            },
+            {
+              "wave_idx": 26,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.56604,
+              "tps": 35.04,
+              "mean_ttft_ms": 150.52,
+              "p95_e2e_ms": 4566.04
+            },
+            {
+              "wave_idx": 27,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.79596,
+              "tps": 42.15,
+              "mean_ttft_ms": 209.08,
+              "p95_e2e_ms": 3795.96
+            },
+            {
+              "wave_idx": 28,
+              "batch_size": 1,
+              "tokens": 86,
+              "wall_s": 2.10111,
+              "tps": 40.93,
+              "mean_ttft_ms": 151.29,
+              "p95_e2e_ms": 2101.11
+            },
+            {
+              "wave_idx": 29,
+              "batch_size": 1,
+              "tokens": 105,
+              "wall_s": 1.2705,
+              "tps": 82.64,
+              "mean_ttft_ms": 167.81,
+              "p95_e2e_ms": 1270.5
+            },
+            {
+              "wave_idx": 30,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.36197,
+              "tps": 36.68,
+              "mean_ttft_ms": 150.2,
+              "p95_e2e_ms": 4361.97
+            },
+            {
+              "wave_idx": 31,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.69185,
+              "tps": 43.34,
+              "mean_ttft_ms": 151.83,
+              "p95_e2e_ms": 3691.85
+            }
+          ]
+        },
+        "4": {
+          "batch_size": 4,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 8,
+          "total_tokens": 4170,
+          "total_wall_s": 43.5354,
+          "agg_tps": 95.78,
+          "per_req_tps": 23.95,
+          "ttft_mean_ms": 304.84,
+          "ttft_p50_ms": 319.37,
+          "ttft_p95_ms": 333.64,
+          "e2e_mean_ms": 5441.92,
+          "e2e_p50_ms": 5456.56,
+          "e2e_p95_ms": 5884.46,
+          "spec_metrics": {
+            "num_drafts": 1248.0,
+            "num_draft_tokens": 9984.0,
+            "num_accepted_tokens": 2940.0,
+            "tau": 3.3558,
+            "token_accept_rate": 0.2945,
+            "accepted_per_pos": {
+              "0": 882.0,
+              "1": 607.0,
+              "2": 444.0,
+              "3": 348.0,
+              "4": 221.0,
+              "5": 174.0,
+              "6": 142.0,
+              "7": 122.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": null,
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 4,
+              "tokens": 519,
+              "wall_s": 5.51837,
+              "tps": 94.05,
+              "mean_ttft_ms": 298.93,
+              "p95_e2e_ms": 5518.37
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 4,
+              "tokens": 530,
+              "wall_s": 5.67809,
+              "tps": 93.34,
+              "mean_ttft_ms": 333.87,
+              "p95_e2e_ms": 5678.09
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 4,
+              "tokens": 526,
+              "wall_s": 5.19777,
+              "tps": 101.2,
+              "mean_ttft_ms": 297.8,
+              "p95_e2e_ms": 5197.77
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 4,
+              "tokens": 520,
+              "wall_s": 5.39476,
+              "tps": 96.39,
+              "mean_ttft_ms": 294.76,
+              "p95_e2e_ms": 5394.76
+            },
+            {
+              "wave_idx": 4,
+              "batch_size": 4,
+              "tokens": 525,
+              "wall_s": 5.75177,
+              "tps": 91.28,
+              "mean_ttft_ms": 311.32,
+              "p95_e2e_ms": 5751.77
+            },
+            {
+              "wave_idx": 5,
+              "batch_size": 4,
+              "tokens": 490,
+              "wall_s": 5.88446,
+              "tps": 83.27,
+              "mean_ttft_ms": 267.12,
+              "p95_e2e_ms": 5884.46
+            },
+            {
+              "wave_idx": 6,
+              "batch_size": 4,
+              "tokens": 549,
+              "wall_s": 5.25996,
+              "tps": 104.37,
+              "mean_ttft_ms": 312.43,
+              "p95_e2e_ms": 5259.96
+            },
+            {
+              "wave_idx": 7,
+              "batch_size": 4,
+              "tokens": 511,
+              "wall_s": 4.85018,
+              "tps": 105.36,
+              "mean_ttft_ms": 322.51,
+              "p95_e2e_ms": 4850.18
+            }
+          ]
+        },
+        "8": {
+          "batch_size": 8,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 4,
+          "total_tokens": 4170,
+          "total_wall_s": 22.9443,
+          "agg_tps": 181.74,
+          "per_req_tps": 22.72,
+          "ttft_mean_ms": 422.83,
+          "ttft_p50_ms": 424.95,
+          "ttft_p95_ms": 440.52,
+          "e2e_mean_ms": 5736.07,
+          "e2e_p50_ms": 5794.78,
+          "e2e_p95_ms": 5910.97,
+          "spec_metrics": {
+            "num_drafts": 1237.0,
+            "num_draft_tokens": 9896.0,
+            "num_accepted_tokens": 2948.0,
+            "tau": 3.3832,
+            "token_accept_rate": 0.2979,
+            "accepted_per_pos": {
+              "0": 875.0,
+              "1": 606.0,
+              "2": 450.0,
+              "3": 351.0,
+              "4": 225.0,
+              "5": 180.0,
+              "6": 141.0,
+              "7": 120.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": null,
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 8,
+              "tokens": 1049,
+              "wall_s": 5.88868,
+              "tps": 178.14,
+              "mean_ttft_ms": 422.68,
+              "p95_e2e_ms": 5888.68
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 8,
+              "tokens": 1046,
+              "wall_s": 5.70088,
+              "tps": 183.48,
+              "mean_ttft_ms": 423.49,
+              "p95_e2e_ms": 5700.88
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 8,
+              "tokens": 1015,
+              "wall_s": 5.91097,
+              "tps": 171.71,
+              "mean_ttft_ms": 415.28,
+              "p95_e2e_ms": 5910.97
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 8,
+              "tokens": 1060,
+              "wall_s": 5.44375,
+              "tps": 194.72,
+              "mean_ttft_ms": 429.87,
+              "p95_e2e_ms": 5443.75
+            }
+          ]
+        }
+      }
+    },
+    "llr_eagle3_k16": {
+      "mode": "llr_eagle3_k16",
+      "speculative_config": {
+        "method": "llr_eagle3",
+        "model": "Tengyunw/qwen3_8b_eagle3",
+        "num_speculative_tokens": 16,
+        "speculator_options": {
+          "eagle_steps": 4
+        }
+      },
+      "engine_init_s": 140.08,
+      "by_batch": {
+        "1": {
+          "batch_size": 1,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 32,
+          "total_tokens": 4170,
+          "total_wall_s": 97.355,
+          "agg_tps": 42.83,
+          "per_req_tps": 42.83,
+          "ttft_mean_ms": 175.52,
+          "ttft_p50_ms": 163.86,
+          "ttft_p95_ms": 238.26,
+          "e2e_mean_ms": 3042.34,
+          "e2e_p50_ms": 2908.15,
+          "e2e_p95_ms": 5350.85,
+          "spec_metrics": {
+            "num_drafts": 1172.0,
+            "num_draft_tokens": 18752.0,
+            "num_accepted_tokens": 3010.0,
+            "tau": 3.5683,
+            "token_accept_rate": 0.1605,
+            "accepted_per_pos": {
+              "0": 814.0,
+              "1": 545.0,
+              "2": 392.0,
+              "3": 303.0,
+              "4": 180.0,
+              "5": 136.0,
+              "6": 108.0,
+              "7": 91.0,
+              "8": 79.0,
+              "9": 67.0,
+              "10": 65.0,
+              "11": 57.0,
+              "12": 49.0,
+              "13": 46.0,
+              "14": 41.0,
+              "15": 37.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": {
+            "code_edit": {
+              "n": 8,
+              "tokens": 686,
+              "wall_s": 13.1152,
+              "tps": 52.31
+            },
+            "structured_json": {
+              "n": 8,
+              "tokens": 924,
+              "wall_s": 10.2849,
+              "tps": 89.84
+            },
+            "codegen": {
+              "n": 8,
+              "tokens": 1280,
+              "wall_s": 41.058,
+              "tps": 31.18
+            },
+            "gsm8k": {
+              "n": 8,
+              "tokens": 1280,
+              "wall_s": 32.8968,
+              "tps": 38.91
+            }
+          },
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 1,
+              "tokens": 65,
+              "wall_s": 1.27124,
+              "tps": 51.13,
+              "mean_ttft_ms": 163.9,
+              "p95_e2e_ms": 1271.24
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 1,
+              "tokens": 134,
+              "wall_s": 2.09794,
+              "tps": 63.87,
+              "mean_ttft_ms": 183.32,
+              "p95_e2e_ms": 2097.94
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.14544,
+              "tps": 31.1,
+              "mean_ttft_ms": 164.21,
+              "p95_e2e_ms": 5145.44
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.45937,
+              "tps": 35.88,
+              "mean_ttft_ms": 234.92,
+              "p95_e2e_ms": 4459.37
+            },
+            {
+              "wave_idx": 4,
+              "batch_size": 1,
+              "tokens": 104,
+              "wall_s": 2.57962,
+              "tps": 40.32,
+              "mean_ttft_ms": 242.35,
+              "p95_e2e_ms": 2579.62
+            },
+            {
+              "wave_idx": 5,
+              "batch_size": 1,
+              "tokens": 106,
+              "wall_s": 1.32287,
+              "tps": 80.13,
+              "mean_ttft_ms": 180.07,
+              "p95_e2e_ms": 1322.87
+            },
+            {
+              "wave_idx": 6,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.44974,
+              "tps": 29.36,
+              "mean_ttft_ms": 163.83,
+              "p95_e2e_ms": 5449.74
+            },
+            {
+              "wave_idx": 7,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.64311,
+              "tps": 43.92,
+              "mean_ttft_ms": 157.15,
+              "p95_e2e_ms": 3643.11
+            },
+            {
+              "wave_idx": 8,
+              "batch_size": 1,
+              "tokens": 83,
+              "wall_s": 1.40218,
+              "tps": 59.19,
+              "mean_ttft_ms": 161.66,
+              "p95_e2e_ms": 1402.18
+            },
+            {
+              "wave_idx": 9,
+              "batch_size": 1,
+              "tokens": 123,
+              "wall_s": 1.16574,
+              "tps": 105.51,
+              "mean_ttft_ms": 172.77,
+              "p95_e2e_ms": 1165.74
+            },
+            {
+              "wave_idx": 10,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.26994,
+              "tps": 30.36,
+              "mean_ttft_ms": 158.63,
+              "p95_e2e_ms": 5269.94
+            },
+            {
+              "wave_idx": 11,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.58226,
+              "tps": 34.92,
+              "mean_ttft_ms": 233.44,
+              "p95_e2e_ms": 4582.26
+            },
+            {
+              "wave_idx": 12,
+              "batch_size": 1,
+              "tokens": 63,
+              "wall_s": 1.41641,
+              "tps": 44.48,
+              "mean_ttft_ms": 155.24,
+              "p95_e2e_ms": 1416.41
+            },
+            {
+              "wave_idx": 13,
+              "batch_size": 1,
+              "tokens": 137,
+              "wall_s": 1.15805,
+              "tps": 118.3,
+              "mean_ttft_ms": 175.77,
+              "p95_e2e_ms": 1158.05
+            },
+            {
+              "wave_idx": 14,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.02001,
+              "tps": 31.87,
+              "mean_ttft_ms": 157.06,
+              "p95_e2e_ms": 5020.01
+            },
+            {
+              "wave_idx": 15,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.23668,
+              "tps": 49.43,
+              "mean_ttft_ms": 159.06,
+              "p95_e2e_ms": 3236.68
+            },
+            {
+              "wave_idx": 16,
+              "batch_size": 1,
+              "tokens": 104,
+              "wall_s": 1.39298,
+              "tps": 74.66,
+              "mean_ttft_ms": 244.61,
+              "p95_e2e_ms": 1392.98
+            },
+            {
+              "wave_idx": 17,
+              "batch_size": 1,
+              "tokens": 101,
+              "wall_s": 1.29773,
+              "tps": 77.83,
+              "mean_ttft_ms": 175.4,
+              "p95_e2e_ms": 1297.73
+            },
+            {
+              "wave_idx": 18,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.50302,
+              "tps": 29.07,
+              "mean_ttft_ms": 151.97,
+              "p95_e2e_ms": 5503.02
+            },
+            {
+              "wave_idx": 19,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.58285,
+              "tps": 34.91,
+              "mean_ttft_ms": 156.95,
+              "p95_e2e_ms": 4582.85
+            },
+            {
+              "wave_idx": 20,
+              "batch_size": 1,
+              "tokens": 65,
+              "wall_s": 1.09971,
+              "tps": 59.11,
+              "mean_ttft_ms": 156.21,
+              "p95_e2e_ms": 1099.71
+            },
+            {
+              "wave_idx": 21,
+              "batch_size": 1,
+              "tokens": 105,
+              "wall_s": 1.23626,
+              "tps": 84.93,
+              "mean_ttft_ms": 174.57,
+              "p95_e2e_ms": 1236.26
+            },
+            {
+              "wave_idx": 22,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.96352,
+              "tps": 32.24,
+              "mean_ttft_ms": 156.71,
+              "p95_e2e_ms": 4963.52
+            },
+            {
+              "wave_idx": 23,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.51754,
+              "tps": 35.42,
+              "mean_ttft_ms": 157.46,
+              "p95_e2e_ms": 4517.54
+            },
+            {
+              "wave_idx": 24,
+              "batch_size": 1,
+              "tokens": 116,
+              "wall_s": 1.90645,
+              "tps": 60.85,
+              "mean_ttft_ms": 175.85,
+              "p95_e2e_ms": 1906.45
+            },
+            {
+              "wave_idx": 25,
+              "batch_size": 1,
+              "tokens": 113,
+              "wall_s": 0.93215,
+              "tps": 121.23,
+              "mean_ttft_ms": 175.14,
+              "p95_e2e_ms": 932.15
+            },
+            {
+              "wave_idx": 26,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 5.03717,
+              "tps": 31.76,
+              "mean_ttft_ms": 156.99,
+              "p95_e2e_ms": 5037.17
+            },
+            {
+              "wave_idx": 27,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.05108,
+              "tps": 39.5,
+              "mean_ttft_ms": 222.73,
+              "p95_e2e_ms": 4051.08
+            },
+            {
+              "wave_idx": 28,
+              "batch_size": 1,
+              "tokens": 86,
+              "wall_s": 2.04662,
+              "tps": 42.02,
+              "mean_ttft_ms": 158.1,
+              "p95_e2e_ms": 2046.62
+            },
+            {
+              "wave_idx": 29,
+              "batch_size": 1,
+              "tokens": 105,
+              "wall_s": 1.07414,
+              "tps": 97.75,
+              "mean_ttft_ms": 175.23,
+              "p95_e2e_ms": 1074.14
+            },
+            {
+              "wave_idx": 30,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 4.66917,
+              "tps": 34.27,
+              "mean_ttft_ms": 157.05,
+              "p95_e2e_ms": 4669.17
+            },
+            {
+              "wave_idx": 31,
+              "batch_size": 1,
+              "tokens": 160,
+              "wall_s": 3.82395,
+              "tps": 41.84,
+              "mean_ttft_ms": 158.22,
+              "p95_e2e_ms": 3823.95
+            }
+          ]
+        },
+        "4": {
+          "batch_size": 4,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 8,
+          "total_tokens": 4170,
+          "total_wall_s": 43.5666,
+          "agg_tps": 95.72,
+          "per_req_tps": 23.93,
+          "ttft_mean_ms": 315.32,
+          "ttft_p50_ms": 327.21,
+          "ttft_p95_ms": 346.7,
+          "e2e_mean_ms": 5445.82,
+          "e2e_p50_ms": 5453.27,
+          "e2e_p95_ms": 5861.37,
+          "spec_metrics": {
+            "num_drafts": 1174.0,
+            "num_draft_tokens": 18784.0,
+            "num_accepted_tokens": 3011.0,
+            "tau": 3.5647,
+            "token_accept_rate": 0.1603,
+            "accepted_per_pos": {
+              "0": 824.0,
+              "1": 548.0,
+              "2": 382.0,
+              "3": 296.0,
+              "4": 186.0,
+              "5": 140.0,
+              "6": 110.0,
+              "7": 92.0,
+              "8": 78.0,
+              "9": 65.0,
+              "10": 63.0,
+              "11": 56.0,
+              "12": 48.0,
+              "13": 45.0,
+              "14": 41.0,
+              "15": 37.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": null,
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 4,
+              "tokens": 519,
+              "wall_s": 5.47082,
+              "tps": 94.87,
+              "mean_ttft_ms": 305.13,
+              "p95_e2e_ms": 5470.82
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 4,
+              "tokens": 530,
+              "wall_s": 5.78004,
+              "tps": 91.69,
+              "mean_ttft_ms": 346.94,
+              "p95_e2e_ms": 5780.04
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 4,
+              "tokens": 526,
+              "wall_s": 5.43572,
+              "tps": 96.77,
+              "mean_ttft_ms": 305.18,
+              "p95_e2e_ms": 5435.72
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 4,
+              "tokens": 520,
+              "wall_s": 5.49782,
+              "tps": 94.58,
+              "mean_ttft_ms": 305.5,
+              "p95_e2e_ms": 5497.82
+            },
+            {
+              "wave_idx": 4,
+              "batch_size": 4,
+              "tokens": 525,
+              "wall_s": 5.86137,
+              "tps": 89.57,
+              "mean_ttft_ms": 317.64,
+              "p95_e2e_ms": 5861.37
+            },
+            {
+              "wave_idx": 5,
+              "batch_size": 4,
+              "tokens": 490,
+              "wall_s": 5.35844,
+              "tps": 91.44,
+              "mean_ttft_ms": 292.24,
+              "p95_e2e_ms": 5358.44
+            },
+            {
+              "wave_idx": 6,
+              "batch_size": 4,
+              "tokens": 549,
+              "wall_s": 5.29145,
+              "tps": 103.75,
+              "mean_ttft_ms": 318.65,
+              "p95_e2e_ms": 5291.45
+            },
+            {
+              "wave_idx": 7,
+              "batch_size": 4,
+              "tokens": 511,
+              "wall_s": 4.87092,
+              "tps": 104.91,
+              "mean_ttft_ms": 331.3,
+              "p95_e2e_ms": 4870.92
+            }
+          ]
+        },
+        "8": {
+          "batch_size": 8,
+          "cold_corpus_reset": true,
+          "num_requests": 32,
+          "num_waves": 4,
+          "total_tokens": 4170,
+          "total_wall_s": 24.9907,
+          "agg_tps": 166.86,
+          "per_req_tps": 20.86,
+          "ttft_mean_ms": 442.95,
+          "ttft_p50_ms": 454.42,
+          "ttft_p95_ms": 466.62,
+          "e2e_mean_ms": 6247.68,
+          "e2e_p50_ms": 6313.64,
+          "e2e_p95_ms": 6514.38,
+          "spec_metrics": {
+            "num_drafts": 1173.0,
+            "num_draft_tokens": 18768.0,
+            "num_accepted_tokens": 3016.0,
+            "tau": 3.5712,
+            "token_accept_rate": 0.1607,
+            "accepted_per_pos": {
+              "0": 815.0,
+              "1": 553.0,
+              "2": 392.0,
+              "3": 299.0,
+              "4": 184.0,
+              "5": 139.0,
+              "6": 111.0,
+              "7": 93.0,
+              "8": 78.0,
+              "9": 66.0,
+              "10": 62.0,
+              "11": 55.0,
+              "12": 47.0,
+              "13": 44.0,
+              "14": 41.0,
+              "15": 37.0
+            }
+          },
+          "llr_gpu_stats": null,
+          "domain_breakdown_b1": null,
+          "waves": [
+            {
+              "wave_idx": 0,
+              "batch_size": 8,
+              "tokens": 1049,
+              "wall_s": 6.33651,
+              "tps": 165.55,
+              "mean_ttft_ms": 446.52,
+              "p95_e2e_ms": 6336.51
+            },
+            {
+              "wave_idx": 1,
+              "batch_size": 8,
+              "tokens": 1046,
+              "wall_s": 6.29077,
+              "tps": 166.28,
+              "mean_ttft_ms": 440.51,
+              "p95_e2e_ms": 6290.77
+            },
+            {
+              "wave_idx": 2,
+              "batch_size": 8,
+              "tokens": 1015,
+              "wall_s": 6.51438,
+              "tps": 155.81,
+              "mean_ttft_ms": 431.35,
+              "p95_e2e_ms": 6514.38
+            },
+            {
+              "wave_idx": 3,
+              "batch_size": 8,
+              "tokens": 1060,
+              "wall_s": 5.84904,
+              "tps": 181.23,
+              "mean_ttft_ms": 453.43,
+              "p95_e2e_ms": 5849.04
+            }
+          ]
+        }
+      }
+    }
+  }
+}
