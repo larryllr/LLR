@@ -1,0 +1,599 @@
+{
+  "c1b_passive_regraft": {
+    "label": "C1b_passive_regraft",
+    "overall": {
+      "n": 32,
+      "tokens": 7706,
+      "time_s": 141.068,
+      "passes": 1586,
+      "tps": 54.63,
+      "tau": 4.859
+    },
+    "by_split": {
+      "high_repeat_code_edit": {
+        "n": 16,
+        "tokens": 4096,
+        "time_s": 65.678,
+        "passes": 738,
+        "tps": 62.37,
+        "tau": 5.55
+      },
+      "low_repeat_he_mt": {
+        "n": 16,
+        "tokens": 3610,
+        "time_s": 75.39,
+        "passes": 848,
+        "tps": 47.88,
+        "tau": 4.257
+      }
+    },
+    "salvaged": {
+      "sub": 397,
+      "ins": 99,
+      "del": 6,
+      "suffix": 2482,
+      "bank": 812,
+      "draft": 2337
+    },
+    "fp_bypasses": 197,
+    "fp_hits": 178,
+    "graft_attempts": 1130,
+    "graft_hits": 198,
+    "per_prompt": [
+      {
+        "task_id": "CodeEdit/LRUCache_0",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 5.261,
+        "passes": 59,
+        "tps": 48.66,
+        "tau": 4.339,
+        "salvaged": {
+          "sub": 30,
+          "ins": 0,
+          "del": 0,
+          "suffix": 78,
+          "bank": 39
+        }
+      },
+      {
+        "task_id": "CodeEdit/TokenBucket_1",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 4.0055,
+        "passes": 46,
+        "tps": 63.91,
+        "tau": 5.565,
+        "salvaged": {
+          "sub": 11,
+          "ins": 10,
+          "del": 0,
+          "suffix": 123,
+          "bank": 29
+        }
+      },
+      {
+        "task_id": "CodeEdit/TrieNode_2",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 2.6998,
+        "passes": 30,
+        "tps": 94.82,
+        "tau": 8.533,
+        "salvaged": {
+          "sub": 2,
+          "ins": 0,
+          "del": 0,
+          "suffix": 154,
+          "bank": 16
+        }
+      },
+      {
+        "task_id": "CodeEdit/RingBuffer_3",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 3.4469,
+        "passes": 37,
+        "tps": 74.27,
+        "tau": 6.919,
+        "salvaged": {
+          "sub": 5,
+          "ins": 0,
+          "del": 0,
+          "suffix": 122,
+          "bank": 18
+        }
+      },
+      {
+        "task_id": "CodeEdit/CircuitBreaker_4",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 3.7947,
+        "passes": 43,
+        "tps": 67.46,
+        "tau": 5.953,
+        "salvaged": {
+          "sub": 6,
+          "ins": 2,
+          "del": 3,
+          "suffix": 145,
+          "bank": 29
+        }
+      },
+      {
+        "task_id": "CodeEdit/TaskScheduler_5",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 5.4047,
+        "passes": 62,
+        "tps": 47.37,
+        "tau": 4.129,
+        "salvaged": {
+          "sub": 9,
+          "ins": 7,
+          "del": 0,
+          "suffix": 87,
+          "bank": 13
+        }
+      },
+      {
+        "task_id": "CodeEdit/MinStack_6",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 4.2202,
+        "passes": 48,
+        "tps": 60.66,
+        "tau": 5.333,
+        "salvaged": {
+          "sub": 10,
+          "ins": 6,
+          "del": 0,
+          "suffix": 116,
+          "bank": 18
+        }
+      },
+      {
+        "task_id": "CodeEdit/EventEmitter_7",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 4.4983,
+        "passes": 51,
+        "tps": 56.91,
+        "tau": 5.02,
+        "salvaged": {
+          "sub": 8,
+          "ins": 7,
+          "del": 0,
+          "suffix": 112,
+          "bank": 44
+        }
+      },
+      {
+        "task_id": "CodeEdit/LRUCache_8",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 5.2957,
+        "passes": 60,
+        "tps": 48.34,
+        "tau": 4.267,
+        "salvaged": {
+          "sub": 17,
+          "ins": 6,
+          "del": 0,
+          "suffix": 77,
+          "bank": 37
+        }
+      },
+      {
+        "task_id": "CodeEdit/TokenBucket_9",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 3.6884,
+        "passes": 42,
+        "tps": 69.41,
+        "tau": 6.095,
+        "salvaged": {
+          "sub": 7,
+          "ins": 4,
+          "del": 0,
+          "suffix": 143,
+          "bank": 16
+        }
+      },
+      {
+        "task_id": "CodeEdit/TrieNode_10",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 2.894,
+        "passes": 32,
+        "tps": 88.46,
+        "tau": 8.0,
+        "salvaged": {
+          "sub": 24,
+          "ins": 0,
+          "del": 0,
+          "suffix": 153,
+          "bank": 12
+        }
+      },
+      {
+        "task_id": "CodeEdit/RingBuffer_11",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 3.8667,
+        "passes": 42,
+        "tps": 66.21,
+        "tau": 6.095,
+        "salvaged": {
+          "sub": 9,
+          "ins": 1,
+          "del": 0,
+          "suffix": 108,
+          "bank": 20
+        }
+      },
+      {
+        "task_id": "CodeEdit/CircuitBreaker_12",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 3.4164,
+        "passes": 39,
+        "tps": 74.93,
+        "tau": 6.564,
+        "salvaged": {
+          "sub": 3,
+          "ins": 2,
+          "del": 0,
+          "suffix": 140,
+          "bank": 26
+        }
+      },
+      {
+        "task_id": "CodeEdit/TaskScheduler_13",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 4.9539,
+        "passes": 56,
+        "tps": 51.68,
+        "tau": 4.571,
+        "salvaged": {
+          "sub": 8,
+          "ins": 11,
+          "del": 1,
+          "suffix": 82,
+          "bank": 29
+        }
+      },
+      {
+        "task_id": "CodeEdit/MinStack_14",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 3.9369,
+        "passes": 43,
+        "tps": 65.03,
+        "tau": 5.953,
+        "salvaged": {
+          "sub": 3,
+          "ins": 4,
+          "del": 0,
+          "suffix": 132,
+          "bank": 18
+        }
+      },
+      {
+        "task_id": "CodeEdit/EventEmitter_15",
+        "split": "high_repeat_code_edit",
+        "tokens": 256,
+        "time_s": 4.2945,
+        "passes": 48,
+        "tps": 59.61,
+        "tau": 5.333,
+        "salvaged": {
+          "sub": 22,
+          "ins": 8,
+          "del": 0,
+          "suffix": 111,
+          "bank": 35
+        }
+      },
+      {
+        "task_id": "HumanEval/0",
+        "split": "low_repeat_he_mt",
+        "tokens": 256,
+        "time_s": 4.2458,
+        "passes": 47,
+        "tps": 60.3,
+        "tau": 5.447,
+        "salvaged": {
+          "sub": 17,
+          "ins": 7,
+          "del": 0,
+          "suffix": 92,
+          "bank": 21
+        }
+      },
+      {
+        "task_id": "HumanEval/1",
+        "split": "low_repeat_he_mt",
+        "tokens": 256,
+        "time_s": 4.7164,
+        "passes": 52,
+        "tps": 54.28,
+        "tau": 4.923,
+        "salvaged": {
+          "sub": 18,
+          "ins": 0,
+          "del": 0,
+          "suffix": 64,
+          "bank": 39
+        }
+      },
+      {
+        "task_id": "HumanEval/2",
+        "split": "low_repeat_he_mt",
+        "tokens": 186,
+        "time_s": 3.619,
+        "passes": 41,
+        "tps": 51.4,
+        "tau": 4.537,
+        "salvaged": {
+          "sub": 16,
+          "ins": 0,
+          "del": 0,
+          "suffix": 63,
+          "bank": 11
+        }
+      },
+      {
+        "task_id": "HumanEval/3",
+        "split": "low_repeat_he_mt",
+        "tokens": 241,
+        "time_s": 3.5425,
+        "passes": 38,
+        "tps": 68.03,
+        "tau": 6.342,
+        "salvaged": {
+          "sub": 9,
+          "ins": 6,
+          "del": 0,
+          "suffix": 80,
+          "bank": 24
+        }
+      },
+      {
+        "task_id": "HumanEval/4",
+        "split": "low_repeat_he_mt",
+        "tokens": 256,
+        "time_s": 3.0475,
+        "passes": 32,
+        "tps": 84.0,
+        "tau": 8.0,
+        "salvaged": {
+          "sub": 18,
+          "ins": 1,
+          "del": 1,
+          "suffix": 94,
+          "bank": 13
+        }
+      },
+      {
+        "task_id": "HumanEval/5",
+        "split": "low_repeat_he_mt",
+        "tokens": 256,
+        "time_s": 5.0623,
+        "passes": 55,
+        "tps": 50.57,
+        "tau": 4.655,
+        "salvaged": {
+          "sub": 14,
+          "ins": 0,
+          "del": 0,
+          "suffix": 64,
+          "bank": 35
+        }
+      },
+      {
+        "task_id": "HumanEval/6",
+        "split": "low_repeat_he_mt",
+        "tokens": 256,
+        "time_s": 4.9267,
+        "passes": 54,
+        "tps": 51.96,
+        "tau": 4.741,
+        "salvaged": {
+          "sub": 13,
+          "ins": 2,
+          "del": 0,
+          "suffix": 58,
+          "bank": 37
+        }
+      },
+      {
+        "task_id": "HumanEval/7",
+        "split": "low_repeat_he_mt",
+        "tokens": 256,
+        "time_s": 4.8466,
+        "passes": 53,
+        "tps": 52.82,
+        "tau": 4.83,
+        "salvaged": {
+          "sub": 16,
+          "ins": 4,
+          "del": 0,
+          "suffix": 60,
+          "bank": 30
+        }
+      },
+      {
+        "task_id": "MTBench/0",
+        "split": "low_repeat_he_mt",
+        "tokens": 256,
+        "time_s": 6.6874,
+        "passes": 77,
+        "tps": 38.28,
+        "tau": 3.325,
+        "salvaged": {
+          "sub": 17,
+          "ins": 5,
+          "del": 0,
+          "suffix": 0,
+          "bank": 33
+        }
+      },
+      {
+        "task_id": "MTBench/1",
+        "split": "low_repeat_he_mt",
+        "tokens": 98,
+        "time_s": 1.7876,
+        "passes": 19,
+        "tps": 54.82,
+        "tau": 5.158,
+        "salvaged": {
+          "sub": 4,
+          "ins": 2,
+          "del": 0,
+          "suffix": 6,
+          "bank": 11
+        }
+      },
+      {
+        "task_id": "MTBench/2",
+        "split": "low_repeat_he_mt",
+        "tokens": 221,
+        "time_s": 5.0723,
+        "passes": 56,
+        "tps": 43.57,
+        "tau": 3.946,
+        "salvaged": {
+          "sub": 12,
+          "ins": 0,
+          "del": 0,
+          "suffix": 0,
+          "bank": 39
+        }
+      },
+      {
+        "task_id": "MTBench/3",
+        "split": "low_repeat_he_mt",
+        "tokens": 256,
+        "time_s": 7.3482,
+        "passes": 86,
+        "tps": 34.84,
+        "tau": 2.977,
+        "salvaged": {
+          "sub": 12,
+          "ins": 2,
+          "del": 1,
+          "suffix": 7,
+          "bank": 30
+        }
+      },
+      {
+        "task_id": "MTBench/4",
+        "split": "low_repeat_he_mt",
+        "tokens": 185,
+        "time_s": 4.8874,
+        "passes": 57,
+        "tps": 37.85,
+        "tau": 3.246,
+        "salvaged": {
+          "sub": 14,
+          "ins": 0,
+          "del": 0,
+          "suffix": 0,
+          "bank": 14
+        }
+      },
+      {
+        "task_id": "MTBench/5",
+        "split": "low_repeat_he_mt",
+        "tokens": 207,
+        "time_s": 4.7435,
+        "passes": 54,
+        "tps": 43.64,
+        "tau": 3.833,
+        "salvaged": {
+          "sub": 9,
+          "ins": 2,
+          "del": 0,
+          "suffix": 1,
+          "bank": 35
+        }
+      },
+      {
+        "task_id": "MTBench/6",
+        "split": "low_repeat_he_mt",
+        "tokens": 256,
+        "time_s": 6.0381,
+        "passes": 70,
+        "tps": 42.4,
+        "tau": 3.657,
+        "salvaged": {
+          "sub": 17,
+          "ins": 0,
+          "del": 0,
+          "suffix": 10,
+          "bank": 27
+        }
+      },
+      {
+        "task_id": "MTBench/7",
+        "split": "low_repeat_he_mt",
+        "tokens": 168,
+        "time_s": 4.819,
+        "passes": 57,
+        "tps": 34.86,
+        "tau": 2.947,
+        "salvaged": {
+          "sub": 17,
+          "ins": 0,
+          "del": 0,
+          "suffix": 0,
+          "bank": 14
+        }
+      }
+    ]
+  },
+  "fp32_event_emitter_pos184": {
+    "mode": "fp32_exact_cpu",
+    "elapsed_s": 9.88,
+    "argmax_id": 4822,
+    "argmax_text": " callback",
+    "ar_tok_id": 13261,
+    "ar_tok_text": " wrapper",
+    "ar_tok_logit": 51.922775,
+    "spec_tok_id": 4822,
+    "spec_tok_text": " callback",
+    "spec_tok_logit": 52.28754,
+    "diff_ar_minus_spec": -0.364765,
+    "top5": [
+      {
+        "id": 4822,
+        "text": " callback",
+        "logit": 52.28754
+      },
+      {
+        "id": 13261,
+        "text": " wrapper",
+        "logit": 51.922775
+      },
+      {
+        "id": 656,
+        "text": " self",
+        "logit": 35.100121
+      },
+      {
+        "id": 21364,
+        "text": "wrapper",
+        "logit": 32.957287
+      },
+      {
+        "id": 15061,
+        "text": " wrap",
+        "logit": 31.726873
+      }
+    ],
+    "context_tail": " callback):\n        def wrapper(*args, **kwargs):\n            callback(*args, **kwargs)\n            self.off(event,",
+    "ar_cont": " wrapper)\n        self.on(event, wrapper)\n\n    def listener_count(self, event"
+  }
+}

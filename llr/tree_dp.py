@@ -165,6 +165,14 @@ class HardwareDPTreeOptimizer:
         """Select optimal bucket ``B*`` & prefix-closed top-priority subtree maximizing expected tok/s."""
         n = len(tree)
         buckets = sorted(self.profile.bucket_ms)
+        if not is_greedy:
+            # Strict T > 0 filtration guard: never prune stochastic edges conditionally on
+            # realized sampled probabilities q(x_i); keep the full filtration-exact tree.
+            priors = self.estimate_node_priors(tree, node_cum_probs=node_cum_probs, tau_ema=tau_ema, is_greedy=False)
+            etau = 1.0 + sum(priors[1:])
+            sel_b, sel_ms = self.profile.latency_for(n)
+            etps = 1000.0 * etau / max(sel_ms + draft_overhead_ms, 1e-6)
+            return tree, DPTreeDecision(sel_b, n, etau, etps, 0)
         if n <= buckets[0]:
             priors = self.estimate_node_priors(tree, node_cum_probs=node_cum_probs, tau_ema=tau_ema, is_greedy=is_greedy)
             etau = 1.0 + sum(priors[1:])

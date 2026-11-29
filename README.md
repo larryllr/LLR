@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.1%2B-EE4C2C.svg)](https://pytorch.org/)
 [![Lossless](https://img.shields.io/badge/Distribution-100%25_Mathematically_Lossless-16a34a.svg)](#mathematical-losslessness)
-[![Tests](https://img.shields.io/badge/Tests-35%2F35_PyTest_%2B_16%2F16_Basalt%2FStrata_C%2B%2B20%2FCUDA-2563eb.svg)](#mathematical-losslessness)
+[![Tests](https://img.shields.io/badge/Tests-39%2F39_PyTest_%2B_16%2F16_Basalt%2FStrata_C%2B%2B20%2FCUDA-2563eb.svg)](#mathematical-losslessness)
 
 </div>
 
@@ -25,17 +25,18 @@
 
 ## Key Highlights (All Real-GPU Measured & Lossless Audited)
 
-- **Up to `112.33 tok/s (7.80×)` on a single NVIDIA L4 (`Qwen3-8B`) in just `5.73 GiB` total VRAM** (`0/48` audit errors!):
-  - Stacking our zero-dependency **Target Operator Fusion** (`F.rms_norm` + `Fused QKV` + `Fused GateUp` + single-pass HBM **Triton SwiGLU**) + **Single-Weight-Read Split-K W4A16 INT4** + **Rowwise FP8 `lm_head`** + **LLR Ultra** slashes `Q=1` pass time from `68.94 → 20.65 ms` and `B=48` from `85.92 → 40.13 ms`:
-    - **Code-Edit (`T=0`)**: **`112.33 tok/s (7.80× vs BF16 AR, +45.7% vs W4A16 E3-Tree, err=0)`** — and **Zero-Draft LLR (`0 GB` draft VRAM) hits `97.39 tok/s` (`+26.3%` over Vanilla E3-Tree!)**
-    - **HumanEval (`T=0`)**: **`94.96 tok/s (6.59× vs BF16 AR, +28.0% vs W4A16 E3-Tree, err=0)`**
-  - **Rowwise FP8 + FP8 `lm_head` (`8.85 GiB` total VRAM)**: **`95.55 tok/s`** on Code-Edit (`+51.3%` vs FP8 E3-Tree), **`85.10 tok/s`** on HumanEval (`+33.0%` vs FP8 E3-Tree).
+- **Up to `112.33 tok/s` (`7.80×` vs BF16 AR / `2.45×` vs same-precision W4A16 AR / `1.46×` vs W4A16 E3-Tree) on a single NVIDIA L4 (`Qwen3-8B`) in just `5.73 GiB` total VRAM** (`0/48` audit errors!):
+  - Stacking our zero-dependency **Target Operator Fusion** (`F.rms_norm` + `Fused QKV` + `Fused GateUp` + single-pass HBM **Triton SwiGLU**) + **Single-Weight-Read Split-K W4A16 INT4** + **Rowwise FP8 `lm_head`** + **LLR Ultra** (`LLRConfig.ultra()`) slashes `Q=1` pass time from `68.94 → 20.65 ms` and `B=48` from `85.92 → 40.13 ms`:
+    - **Code-Edit (`T=0`)**: **`112.33 tok/s` (`7.80×` vs BF16 AR, `2.45×` vs W4A16 AR, `+45.7%` vs W4A16 E3-Tree, `err=0`)** — and **Zero-Draft LLR (`0 GB` draft VRAM) hits `97.39 tok/s` (`+26.3%` over Vanilla E3-Tree!)**
+    - **HumanEval (`T=0`)**: **`94.96 tok/s` (`6.59×` vs BF16 AR, `2.02×` vs W4A16 AR, `+28.0%` vs W4A16 E3-Tree, `err=0`)**
+  - **Rowwise FP8 + FP8 `lm_head` (`8.85 GiB` total VRAM)**: **`95.55 tok/s`** on Code-Edit (`4.16×` vs FP8 AR, `+51.3%` vs FP8 E3-Tree), **`85.10 tok/s`** on HumanEval (`3.68×` vs FP8 AR, `+33.0%` vs FP8 E3-Tree).
 - **32B Pure Transformer Scale Proof on Blackwell G4 96GB (`Qwen/Qwen3-32B` + `RedHatAI/Qwen3-32B-speculator.eagle3`, `0/48` audit errors!)**:
-  - **BF16 Fused Ops** (`257× F.rms_norm + 64× Fused QKV + 64× Fused GateUp + Triton SwiGLU`, `63.81 GiB`): Code-Edit **`111.03 tok/s (5.50× vs BF16 AR, +31.1% vs E3-Tree, τ=6.44)`**, HumanEval **`88.10 tok/s (4.34×, +13.5% vs Tree)`**; **Zero-Draft LLR (`0 GB` draft)** reaches **`63.39 tok/s (3.14×)`** on Code-Edit!
-  - **Fused Ops + Split-K W4A16 v2 + Rowwise FP8 `lm_head` (`20.07 GiB` total VRAM — fits a single 24GB GPU!)**: Code-Edit **`127.98 tok/s (6.34× vs BF16 AR, +22.2% vs Tree)`**, HumanEval **`107.17 tok/s (5.28× vs BF16 AR, +12.9% vs Tree)`**.
-- **3-Family BF16 Cross-Architecture Proof on NVIDIA L4 (`N=16–24, 256 tok`)**:
-  - **`Qwen3-8B` + EAGLE-3**: Code-Edit **`60.21 tok/s (4.18×, +43.9% vs Triton E3-Tree)`**, HumanEval **`57.73 (4.00×, +31.9%)`**, GSM8K **`49.46 (3.43×)`**, MT-Bench `T=0.7` **`32.98 (+4.4%)`**; External Tier-2 Corpus proof **`+6.5%`** with **`2.5×`** more Fast-Path hits (`123/137`).
-  - **`Llama-3.1-8B-Instruct` + RedHatAI EAGLE-3** (`0/88` mismatches): Code-Edit **`61.30 tok/s (4.10×, +18.5% vs Triton E3-Tree)`**, HumanEval **`54.20 (3.62×, +4.9%)`**, GSM8K **`50.80 (3.40×)`**, MT-Bench **`40.71 (2.72×)`**.
+  - **BF16 Fused Ops** (`257× F.rms_norm + 64× Fused QKV + 64× Fused GateUp + Triton SwiGLU`, `63.81 GiB`): Code-Edit **`111.03 tok/s` (`5.50×` vs BF16 AR, `+31.1%` vs E3-Tree, `τ=6.44`)**, HumanEval **`88.10 tok/s` (`4.34×`, `+13.5%` vs Tree)**; **Zero-Draft LLR (`0 GB` draft)** reaches **`63.39 tok/s` (`3.14×`)** on Code-Edit!
+  - **Fused Ops + Split-K W4A16 v2 + Rowwise FP8 `lm_head` (`20.07 GiB` total VRAM — fits a single 24GB GPU!)**: Code-Edit **`127.98 tok/s` (`6.34×` vs BF16 AR, `2.16×` vs W4A16 AR, `+22.2%` vs W4A16 Tree)**, HumanEval **`107.17 tok/s` (`5.28×` vs BF16 AR, `1.78×` vs W4A16 AR, `+12.9%` vs W4A16 Tree)**.
+- **3-Family BF16 Cross-Architecture Proof & Paired Leave-One-Out Attribution on NVIDIA L4 (`N=16–32, 256 tok`)**:
+  - **`Qwen3-8B` + EAGLE-3**: Code-Edit **`60.21–62.37 tok/s` (`4.18–4.33×`, `+43.9%` to `+49.0%` vs Triton E3-Tree)**, HumanEval **`57.73 (4.00×, +31.9%)`**, GSM8K **`49.46 (3.43×)`**, MT-Bench `T=0.7` **`32.98 (+4.4%)`**; External Tier-2 Corpus proof **`+6.5%`** with **`2.5×`** more Fast-Path hits (`123/137`).
+  - **Paired Leave-One-Out Attribution (`N=32`: 16 Code-Edit + 16 Low-Repeat HumanEval/MT-Bench, 95% paired bootstrap CIs)**: in **Zero-Draft mode (`0 GB` VRAM)**, 3-way regrafting adds **`+12.03%`** (`[+9.86%, +14.17%]`: `+11.06%` CE, `+12.68%` Low-Repeat); with **EAGLE-3**, the online 3-gram bank adds **`+4.04%`** (`[+2.36%, +5.74%]`; **`+6.59%`** on CE) over a matched-budget SuffixDecoding-style baseline, while passive 3-way regrafting (`C1b`, `enable_graft_fast_path=False`, now default in `LLRConfig.recommended()`) achieves the highest overall `τ = 4.86` and **`62.37 tok/s` (`τ = 5.55`)** on Code-Edit (`+6.90%` `[+4.23%, +9.64%]` vs Suffix-only).
+  - **`Llama-3.1-8B-Instruct` + RedHatAI EAGLE-3** (`0/88` mismatches): Code-Edit **`61.30 tok/s (4.10×, +18.5% vs Triton E3-Tree)`**, HumanEval **`54.20 (3.62×, +4.9%)`**, GSM8K **`50.80 (3.40×, parity)`**, MT-Bench **`40.71 (2.72×)`**.
   - **`Qwen2.5-7B-Instruct` + `0.5B` (Odd `G=7` GQA, `0/72` mismatches)**: Code-Edit **`42.98 tok/s (2.66×, +49.5% vs Std-SD)`**, HumanEval **`29.13 (+23.2%)`**, GSM8K **`34.45 (+22.4%)`**, MT-Bench **`22.52 (+33.9%)`**.
 - **Blackwell G4 96GB (`RTX PRO 6000` SM120) Hybrid Gated-DeltaNet + Full-Attention GQA + DFlash 2 (Basalt C++20/CUDA)**:
   - **End-to-End SM120 Multi-Branch Tree Verifier Inside Basalt** ([integrations/basalt/](integrations/basalt/README.md), `BASALT_LLR_TREE=1`, passes **4/4 Basalt CI checks** & **4/4 SM120 `ctest`**): wires our **Fused 4-Block SM120 Cluster Fork-Join GDN Kernel** (`dec_gdn_rec_tree_fused_dev`, `early_trigger` PDL overlap, `0.000e+00` / `0` BF16 mismatches), **Zero-Extra-SMEM `n_slots=1` 2-blocks/SM occupancy** (`32.3 KB` at `T<=8`, `43.0 KB` at `T=16` -> **`36.9 μs/layer`** vs `53.3 μs` at `n_slots=2` `55.3 KB`, **`1.44×` faster**, only `+0.39 ms` across 48 GDN layers vs linear!), **Tree-Masked GQA + FP16/INT8/NVFP4 KV Compaction** (`0` mismatches), GPU DFlash2 Markov Tree extractor (`candidate_tree_kernel`), and Hardware-Aligned 2-Regime (`T ∈ {8, 16}`) Tree Planner directly into `Qwen3.8-27B-QUASAR-NVFP4`:
@@ -43,12 +44,12 @@
     - **Wide 2-Regime (`BASALT_LLR_TREE_WIDE=1`)**: **`453.17 tok/s` (`+3.77%`, `5.34×` vs Plain AR)** — **ALL 4 categories positive simultaneously** (`code_edit 607.54` **`+10.69%`**, `humaneval 374.84` **`+3.16%`**, `gsm8k 467.21` **`+0.77%`**, `structured 408.55` **`+1.78%`**), peaking at **`710.32 tok/s` (`+30.4%`, `8.37×` vs AR)** on `code_edit_3`!
   - **1D Linear Route C v2/v3 (`BASALT_LLR=1`, ABBA `OFF/ON/ON/OFF`, `11/11` bit-exact)**: **`+18.14%`** on Turn-2 `code_edit_2` (`445.05 → 525.79 tok/s`), zero-regression across all 4 categories (`426.49 → 433.57 tok/s`).
   - **Provable Heavy-Child-Last DFS LIFO Bound (Proposition 1)**: $D_{\text{fork}} \le \lfloor \log_2 L \rfloor \le 3 \implies \le 69.2\,\text{KB} < 99\,\text{KB}$ for **every** 16-node tree, and $D_{\text{fork}} \le 1 \implies 43.0\,\text{KB}$ (`+0 B` extra SMEM, 2 blocks/SM) for all main-spine + sibling-chain trees!
-- **Long-Context Scaling (`512 → 8192`) & Full Stochastic Temperature Robustness (`T = 0.0 → 1.0`, `Qwen3-8B` BF16 on L4)**:
-  - **Triton Dynamic-KV GQA (`B=48`, 8K cap)**: **`1.57×`** faster than Static-KV HF SDPA at `L=512` (`77.35 vs 121.78 ms`) and **`1.52×`** faster than Dynamic-KV HF SDPA at `L=8192` (`90.45 vs 137.87 ms`, **`4.2×`** flatter slope!).
-  - **Stochastic Sampling (`top_p=0.9`, `N=12` mixed)**: LLR **expands** its gain over Vanilla EAGLE-3 Tree from **`+24.0%`** (`T=0.0`: `52.51 vs 42.36`) to **`+26.1%`** (`T=0.6`), **`+29.6%`** (`T=0.8`: `47.07 vs 36.33`), and **`+27.5%`** (`T=1.0`: `47.05 vs 36.90`), backed by a **30,000-trial full-pipeline Pearson $\chi^2$ audit** (`p > 0.01` across all 6 regimes).
-- **Turnkey Ecosystem & Plugins**:
+- **Long-Context Scaling (`512 → 8192`) & Fixed Filtration-Exact Stochastic Sweep (`T = 0.0 → 1.0`, `Qwen3-8B` BF16 on L4)**:
+  - **Triton Dynamic-KV GQA (`B=48`, 8K cap)**: **`1.57×`** faster than Static-KV HF SDPA at `L=512` (`77.35 vs 121.78 ms`) and **`1.52×`** faster than Dynamic-KV HF SDPA (`1.36×` vs Static-KV SDPA) at `L=8192` (`90.45 vs 137.87 ms`, **`4.2×`** flatter slope!).
+  - **Stochastic Sampling (`top_p=0.9`, `N=12` mixed, Fixed Filtration-Exact Verifier)**: LLR sustains **`+24.0%`** at `T=0.0` (`52.54 vs 42.36`, CI `[+10.1%, +41.0%]`), **`+22.5%`** at `T=0.6` (`44.48 vs 36.31`, CI `[+10.0%, +37.6%]`), **`+27.2%`** at `T=0.8` (`46.15 vs 36.29`, CI `[+15.9%, +41.1%]`), and **`+26.4%`** at `T=1.0` (`46.51 vs 36.81`, CI `[+12.2%, +42.9%]`), backed by a reproducible **30,000-trial 6-regime saturated $\chi^2$ audit + saturated-budget counterexample suite** (`python scripts/run_chi2_audit.py`, all $p \in [0.125, 0.766]$).
+- **Turnkey Ecosystem & Reference Serving Plugins**:
   - One-command OpenAI-compatible local server (**`llr-serve`**) with live **`/v1/llr/corpus`** endpoint + **VS Code / Cursor Companion Extension** ([integrations/vscode-llr-corpus](integrations/vscode-llr-corpus/README.md));
-  - Official **vLLM V1 general plugin** (`vllm.general_plugins` entry point), **SGLang `EAGLEWorker` hook**, **`llr-index-repo`** Git corpus CLI, and **`7.05 μs/query` C++17 `FastSuffixIndex`**.
+  - Reference **vLLM V1 general plugin** (`vllm.general_plugins` entry point), **SGLang `EAGLEWorker` adapter**, **`llr-index-repo`** Git corpus CLI, and **`7.05 μs/query` C++17 `FastSuffixIndex`**.
 
 ---
 
@@ -124,7 +125,7 @@ llr-index-repo /path/to/your/repo --tokenizer Qwen/Qwen3-8B --out .llr_corpus.js
 ```
 Install the companion VS Code / Cursor extension in [integrations/vscode-llr-corpus](integrations/vscode-llr-corpus/README.md) to push saved files live to `POST /v1/llr/corpus`.
 
-### 4. Production Serving Plugins (vLLM V1 & SGLang)
+### 4. Reference Serving Plugins (vLLM V1 & SGLang)
 
 See [integrations/serving/README.md](integrations/serving/README.md) for complete `VLLMLLRProposer` (`VLLM_LLR_ENABLE=1`), `VLLMSpecDecodeLLRPlugin`, and `SGLangLLRAdapter` / `install_sglang_llr_hook` examples.
 
@@ -191,10 +192,11 @@ See [integrations/serving/README.md](integrations/serving/README.md) for complet
 
 ## Mathematical Losslessness
 
-Run the complete **35-test** Python verification suite locally (CPU or CUDA):
+Run the complete **39-test** Python verification suite (including saturated-budget stochastic counterexamples, Target-First reference verifier parity, 30,000-trial 6-regime $\chi^2$ audit, and 20,001-tree Proposition 1 verification) locally (CPU or CUDA):
 
 ```bash
 pytest -v
+python scripts/run_chi2_audit.py --trials 5000 --seed 20261129 --max-nodes 6
 ```
 
 And inside Basalt (`integrations/basalt/`), both the **4 end-to-end SM120 tree `ctest` suites** (`tree_e2e_cuda_test`, `dense_ops_parity`, `suffix_drafter_test`, `draft_policy_test` in `1.51s`, plus 4/4 Basalt CI checks) and the **5 1D/kernel `ctest` suites** (`llr_regrafter_test`, `deltanet_tree_verify_test`, `gdn_tree_cuda_test`, ...) pass on Blackwell G4, proving `0.000e+00` bit-exact parity (`0` BF16 mismatches) for fused 4-block SM120 cluster Gated-DeltaNet tree verification, multi-layer path commits, and `0`-mismatch FP16/INT8/NVFP4 KV compaction.

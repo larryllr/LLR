@@ -45,9 +45,18 @@ class DraftTree:
         self.nodes: list[DraftNode] = [
             DraftNode(idx=0, token_id=int(root_token), parent_idx=-1, depth=0)
         ]
+        # Unconditional virtual-slot counter: deterministic nodes consume physical slots;
+        # stochastic proposals (q_probs is not None) always reserve 1 virtual slot even on
+        # token collision so proposal survival & downstream budgets never condition on the
+        # realized random draw (strict filtration exactness for T > 0).
+        self._virtual_nodes: int = 1
 
     def __len__(self) -> int:
         return len(self.nodes)
+
+    @property
+    def virtual_nodes(self) -> int:
+        return self._virtual_nodes
 
     @property
     def root_token(self) -> int:
@@ -63,16 +72,40 @@ class DraftTree:
     ) -> int | None:
         """Merge or insert ``token_id`` under ``parent_idx`` and attach ``ProposalSpec``.
 
-        Returns the child node index, or ``None`` if inserting a new node would exceed
-        ``max_nodes``. (Attaching an extra proposal to an already-existing child node does
-        not consume extra KV/forward slots and is always allowed.)
+        For stochastic proposals (``q_probs is not None``), ``max_nodes`` is enforced
+        unconditionally via ``_virtual_nodes`` *before* inspecting ``token_id``, and
+        ``_virtual_nodes`` is incremented regardless of token collision. This guarantees
+        that neither proposal survival nor subsequent budget availability depends on the
+        realized stochastic token value (Theorem 1 filtration invariance).
         """
         parent = self.nodes[parent_idx]
         token_id = int(token_id)
+
+        if q_probs is not None:
+            if max_nodes is not None and self._virtual_nodes >= max_nodes:
+                return None
+            if token_id in parent.children_by_token:
+                child_idx = parent.children_by_token[token_id]
+            else:
+                if max_nodes is not None and len(self.nodes) >= max_nodes:
+                    return None
+                child_idx = len(self.nodes)
+                child = DraftNode(
+                    idx=child_idx,
+                    token_id=token_id,
+                    parent_idx=parent_idx,
+                    depth=parent.depth + 1,
+                )
+                self.nodes.append(child)
+                parent.children_by_token[token_id] = child_idx
+            self._virtual_nodes = max(self._virtual_nodes + 1, len(self.nodes))
+            parent.proposals.append(ProposalSpec(child_idx=child_idx, lineage=lineage, q_probs=q_probs))
+            return child_idx
+
         if token_id in parent.children_by_token:
             child_idx = parent.children_by_token[token_id]
         else:
-            if max_nodes is not None and len(self.nodes) >= max_nodes:
+            if max_nodes is not None and (len(self.nodes) >= max_nodes or self._virtual_nodes >= max_nodes):
                 return None
             child_idx = len(self.nodes)
             child = DraftNode(
@@ -83,8 +116,9 @@ class DraftTree:
             )
             self.nodes.append(child)
             parent.children_by_token[token_id] = child_idx
+            self._virtual_nodes = max(self._virtual_nodes, len(self.nodes))
 
-        parent.proposals.append(ProposalSpec(child_idx=child_idx, lineage=lineage, q_probs=q_probs))
+        parent.proposals.append(ProposalSpec(child_idx=child_idx, lineage=lineage, q_probs=None))
         return child_idx
 
     def token_ids_tensor(self, device: torch.device | str = "cpu") -> torch.Tensor:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 
 import torch
@@ -187,6 +188,27 @@ class ThreeWayGraftTrie:
                     f"!= graft root {root_token}"
                 )
             node_map: dict[int, int] = {0: 0}
+            if not is_greedy:
+                # Strict BFS order guarantees every depth-d stochastic proposal reserves its
+                # virtual slot before any depth-(d+1) descendant is inspected.
+                q: deque[int] = deque([0])
+                while q:
+                    d_parent_idx = q.popleft()
+                    m_parent_idx = node_map[d_parent_idx]
+                    for prop in regular_draft_tree.nodes[d_parent_idx].proposals:
+                        d_child = regular_draft_tree.nodes[prop.child_idx]
+                        m_child = tree.add_child(
+                            m_parent_idx,
+                            d_child.token_id,
+                            lineage="draft",
+                            q_probs=prop.q_probs,
+                            max_nodes=max_nodes,
+                        )
+                        if m_child is not None and prop.child_idx not in node_map:
+                            node_map[prop.child_idx] = m_child
+                            q.append(prop.child_idx)
+                return
+
             for d_parent_idx, d_node in enumerate(regular_draft_tree.nodes):
                 if d_parent_idx not in node_map:
                     continue
@@ -203,10 +225,38 @@ class ThreeWayGraftTrie:
                     if m_child is not None and prop.child_idx not in node_map:
                         node_map[prop.child_idx] = m_child
 
-        def _overlay_spine() -> None:
+        def _overlay_spine_ins_root() -> int | None:
+            if spine is None or spine.total_len == 0:
+                return None
+            if config.enable_ins and spine.rejected_token != root_token:
+                return tree.add_child(
+                    0,
+                    spine.rejected_token,
+                    lineage="ins",
+                    q_probs=None,  # exact deterministic delta_v given step t's history
+                    max_nodes=max_nodes,
+                )
+            return None
+
+        def _overlay_spine_ins_tail(v_node: int | None) -> None:
+            if v_node is None or spine is None or spine.total_len == 0:
+                return
+            curr = v_node
+            for step in spine.steps:
+                nxt = tree.add_child(
+                    curr,
+                    step.token_id,
+                    lineage="ins",
+                    q_probs=step.q_probs,
+                    max_nodes=max_nodes,
+                )
+                if nxt is None:
+                    break
+                curr = nxt
+
+        def _overlay_spine_sub() -> None:
             if spine is None or spine.total_len == 0:
                 return
-            # 1. Substitution branch: x* -> w_1 -> w_2 -> ... -> w_m
             if config.enable_sub:
                 curr = 0
                 for step in spine.steps:
@@ -220,8 +270,7 @@ class ThreeWayGraftTrie:
                     if nxt is None:
                         break
                     curr = nxt
-
-            # 1b. Round 9 (v5.0): Secondary counterfactual hypothesis (greedy, 0ms GPU cost!)
+            # Secondary counterfactual hypothesis (greedy only)
             if is_greedy and config.enable_sub and spine.secondary_tokens:
                 curr = 0
                 for tok in spine.secondary_tokens:
@@ -236,7 +285,9 @@ class ThreeWayGraftTrie:
                         break
                     curr = nxt
 
-            # 2. Deletion branch (when w_1 == x*): x* -> w_2 -> ... -> w_m
+        def _overlay_spine_del() -> None:
+            if spine is None or spine.total_len == 0:
+                return
             can_del = config.enable_del and (is_greedy or config.enable_sub)
             if can_del and spine.total_len >= 2 and spine.steps[0].token_id == root_token:
                 curr = 0
@@ -252,28 +303,11 @@ class ThreeWayGraftTrie:
                         break
                     curr = nxt
 
-            # 3. Insertion branch: x* -> v -> w_1 -> w_2 -> ... -> w_m
-            if config.enable_ins and spine.rejected_token != root_token:
-                v_node = tree.add_child(
-                    0,
-                    spine.rejected_token,
-                    lineage="ins",
-                    q_probs=None,  # exact deterministic delta_v given step t's history
-                    max_nodes=max_nodes,
-                )
-                if v_node is not None:
-                    curr = v_node
-                    for step in spine.steps:
-                        nxt = tree.add_child(
-                            curr,
-                            step.token_id,
-                            lineage="ins",
-                            q_probs=step.q_probs,
-                            max_nodes=max_nodes,
-                        )
-                        if nxt is None:
-                            break
-                        curr = nxt
+        def _overlay_spine() -> None:
+            _overlay_spine_sub()
+            _overlay_spine_del()
+            v_node = _overlay_spine_ins_root()
+            _overlay_spine_ins_tail(v_node)
 
         def _overlay_chains(chains: list[list[int]] | None, lineage: Lineage) -> None:
             if not chains:
@@ -292,6 +326,77 @@ class ThreeWayGraftTrie:
                         break
                     curr = nxt
 
+        def _overlay_spine_stochastic_level_order(v_node: int | None) -> None:
+            """Insert stochastic spine steps in strict step-index order j = 0, 1, ...
+
+            Interleaving ``sub[j] -> ins_tail[j] -> del[j]`` per step ``j`` guarantees that
+            no deeper spine draw ``w_{k}`` (k > j) ever consumes virtual budget before step-j
+            proposals (including ``ins_tail[0]`` under ``v_node`` and ``del[1]`` at root),
+            preserving strict Theorem 1 filtration invariance across arbitrary multi-step
+            trees and tight node budgets.
+            """
+            if spine is None or spine.total_len == 0:
+                return
+            sub_curr: int | None = 0 if config.enable_sub else None
+            ins_curr: int | None = v_node
+            can_del = (
+                config.enable_del
+                and config.enable_sub
+                and spine.total_len >= 2
+                and spine.steps[0].token_id == root_token
+            )
+            del_curr: int | None = 0 if can_del else None
+
+            for j, step in enumerate(spine.steps):
+                if sub_curr is not None:
+                    sub_curr = tree.add_child(
+                        sub_curr,
+                        step.token_id,
+                        lineage="sub",
+                        q_probs=step.q_probs,
+                        max_nodes=max_nodes,
+                    )
+                if ins_curr is not None:
+                    ins_curr = tree.add_child(
+                        ins_curr,
+                        step.token_id,
+                        lineage="ins",
+                        q_probs=step.q_probs,
+                        max_nodes=max_nodes,
+                    )
+                if j >= 1 and del_curr is not None:
+                    del_curr = tree.add_child(
+                        del_curr,
+                        step.token_id,
+                        lineage="del",
+                        q_probs=step.q_probs,
+                        max_nodes=max_nodes,
+                    )
+                if sub_curr is None and ins_curr is None and (j >= 1 and del_curr is None):
+                    break
+
+        if not is_greedy:
+            # Strict T > 0 Filtration-Exact Construction:
+            # Phase 1: Insert ALL deterministic history-measurable proposals (q_probs is None)
+            #          strictly before any stochastic draw is inspected.
+            _overlay_chains(strong_suffix_chains, "suffix")
+            _overlay_chains(suffix_chains, "suffix")
+            _overlay_chains(bank_chains, "bank")
+            v_node = _overlay_spine_ins_root()
+
+            # Phase 2: Insert stochastic proposals using unconditional virtual-slot reservation
+            #          in exact verification order (no post-budget re-sorting!).
+            #          Regular draft is inserted in strict BFS order; spine branches are
+            #          interleaved step-by-step (j = 0, 1, ...) so `sub[0]` always precedes
+            #          `del[1]` at root and no future step `w_{k>j}` ever alters step-j budgets.
+            if prioritize_draft_slots:
+                _overlay_regular_draft()
+                _overlay_spine_stochastic_level_order(v_node)
+            else:
+                _overlay_spine_stochastic_level_order(v_node)
+                _overlay_regular_draft()
+            return tree
+
         if prioritize_draft_slots:
             # Protect ultra-high-accuracy (>=3-gram) suffix matches ahead of low-prob draft tails
             _overlay_chains(strong_suffix_chains, "suffix")
@@ -306,7 +411,7 @@ class ThreeWayGraftTrie:
             _overlay_regular_draft()
             _overlay_chains(bank_chains, "bank")
 
-        # Enforce exact causal proposal verification priority at root and internal nodes
+        # Enforce exact causal proposal verification priority at root and internal nodes (greedy)
         if tree.nodes[0].proposals:
             tree.nodes[0].proposals.sort(key=lambda p: _ROOT_LINEAGE_PRIORITY[p.lineage])
         for node in tree.nodes[1:]:
@@ -324,11 +429,12 @@ class ThreeWayGraftTrie:
         max_step_depth: int,
         min_match_len: int = 2,
         max_leaves: int = 3,
+        is_greedy: bool = True,
     ) -> None:
         """Fill spare GPU tree-verification slots by stitching causal Suffix & Target-Bank
         continuations onto the deepest leaves of ``tree`` (0.00 ms extra GPU cost, 100% lossless).
         """
-        if len(tree) >= max_tree_nodes or max_step_depth <= 0:
+        if len(tree) >= max_tree_nodes or tree.virtual_nodes >= max_tree_nodes or max_step_depth <= 0:
             return
         if suffix_idx is None and target_bank is None:
             return
@@ -343,7 +449,7 @@ class ThreeWayGraftTrie:
         leaves.sort(key=lambda n: (-n.depth, n.idx))
 
         for leaf in leaves[:max_leaves]:
-            if len(tree) >= max_tree_nodes:
+            if len(tree) >= max_tree_nodes or tree.virtual_nodes >= max_tree_nodes:
                 break
             rem_d = max_step_depth - leaf.depth
             if rem_d <= 0:
@@ -376,7 +482,12 @@ class ThreeWayGraftTrie:
                         curr = nxt
 
             # 2. Fill remaining spare slots from online Target Top-K Transition Bank (3/2/1-gram)
-            if target_bank is not None and len(tree) < max_tree_nodes and hasattr(target_bank, "roll_chain"):
+            if (
+                target_bank is not None
+                and len(tree) < max_tree_nodes
+                and tree.virtual_nodes < max_tree_nodes
+                and hasattr(target_bank, "roll_chain")
+            ):
                 prev_tok = rev_path[-2] if len(rev_path) >= 2 else None
                 prev_prev_tok = rev_path[-3] if len(rev_path) >= 3 else None
                 chain = target_bank.roll_chain(  # type: ignore[attr-defined]
@@ -392,7 +503,9 @@ class ThreeWayGraftTrie:
                             break
                         curr = nxt
 
-        # Keep child proposal priority strictly causal (`suffix -> bank -> ...`)
-        for node in tree.nodes[1:]:
-            if len(node.proposals) > 1:
-                node.proposals.sort(key=lambda p: _CHILD_LINEAGE_PRIORITY[p.lineage])
+        # Keep child proposal priority strictly causal (`suffix -> bank -> ...`) in greedy mode;
+        # in stochastic mode (`not is_greedy`), never re-sort internal nodes' stochastic proposals.
+        if is_greedy:
+            for node in tree.nodes[1:]:
+                if len(node.proposals) > 1:
+                    node.proposals.sort(key=lambda p: _CHILD_LINEAGE_PRIORITY[p.lineage])

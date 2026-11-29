@@ -232,59 +232,62 @@ def main() -> None:
         badges=["6.64x (+51%)", "7.80x (+46%)", "6.59x (+28%)", "5.50x (+31%)", "6.34x (+22%)", "5.28x (+13%)"],
     )
 
-    # Panel C (Bottom-Left): 6-Step Incremental Ablation + Tier-2 External Corpus Proof
+    # Panel C (Bottom-Left): Complete 6-Step Incremental Ablation (including A3!) + Tier-2 Corpus Proof
     draw_single_bar_panel(
         draw,
         (24, 678, 1108, 1236),
-        "C. 6-Step Incremental Ablation (N=32) & External Tier-2 Corpus Proof",
-        "Qwen3-8B BF16 on NVIDIA L4 (256 tok): every system & algorithmic component quantified cleanly",
+        "C. Full 6-Step Incremental Ablation (N=32) & External Tier-2 Corpus",
+        "Qwen3-8B BF16 on L4 (256 tok): all 6 steps shown transparently (including A3 standalone -2.3%)",
         "tok/s",
         [
-            "AR\nHF-SDPA",
-            "A0: E3\nChain SDPA",
-            "A1: E3\nTree SDPA",
-            "A2: +LLR\nTriton GQA",
-            "A4: +SuffixFP\n& 3-Gram",
-            "A5: Full LLR\n+ EMA",
-            "Tier-1\nOnly (N=12)",
-            "+Tier-2 Ext.\nCorpus (N=12)",
+            "AR\nSDPA",
+            "A0: E3\nChain",
+            "A1: E3\nTree",
+            "A2: +Trit\nGQA",
+            "A3: +3-Way\nRegraft",
+            "A4: +SfxFP\n& Bank",
+            "A5: Full\n+EMA",
+            "Tier-1\nOnly",
+            "+Tier-2\nCorpus",
         ],
-        [14.4, 30.6, 37.0, 41.1, 49.0, 49.9, 39.5, 42.0],
+        [14.4, 30.6, 37.0, 41.1, 40.1, 49.0, 49.9, 39.5, 42.0],
         [
             (148, 163, 184),
             (100, 116, 139),
             (71, 85, 105),
             (37, 99, 235),
+            (180, 83, 9),
             (234, 88, 12),
             (220, 38, 38),
             (13, 148, 136),
             (5, 150, 105),
         ],
         ymax=60,
-        badges=["1.00x", "2.12x", "2.56x", "+11.1%", "+19.3%", "3.46x (+22%)", "FP=49/57", "+6.5% (123/137)"],
+        badges=["1.00x", "2.12x", "2.56x", "+11.1%", "-2.3%", "+19.3%", "+21.5%", "49/57", "+6.5%"],
     )
 
-    # Panel D (Bottom-Right): Blackwell G4 96GB Hybrid Gated-DeltaNet + Live SM120 CUDA Kernel callout
+    # Panel D (Bottom-Right): Blackwell G4 96GB End-to-End SM120 Multi-Branch Tree Verifier inside Basalt
     draw_grouped_bar_panel(
         draw,
         (1132, 678, 2216, 1236),
-        "D. Blackwell G4 Hybrid Gated-DeltaNet (Basalt 27B ABBA + SM120 CUDA)",
-        "27B NVFP4 ABBA (11/11 Bit-Exact) | SM120 Fork-Join Kernel: 39.6 us/L (1.36x vs Naive, +0 B SMEM, 0.00e+00 err)",
+        "D. Blackwell G4 Hybrid Gated-DeltaNet (Basalt 27B End-to-End SM120 Tree)",
+        "Qwen3.8-27B NVFP4 (AR=84.8 tok/s) | Fused Cluster GDN Tree: 36.9 us/L (2 blk/SM, 1.44x vs 2-slot, 0.00e+00)",
         "tok/s",
         [
-            "Code-Edit\nTurn-2",
-            "Code-Edit\nCategory Avg",
+            "Code-Edit\nPeak (CE-3)",
+            "Code-Edit\nCategory",
             "GSM8K\nMath",
             "Structured\nJSON",
             "HumanEval\nCode",
-            "Overall\nABBA Mean",
+            "Overall\nMean (11p)",
         ],
         [
-            ("Basalt Native (LLR OFF)", (59, 130, 246), [445.1, 535.5, 442.5, 390.3, 362.7, 426.5]),
-            ("Basalt + LLR v2/v3 (ON)", (220, 38, 38), [525.8, 562.4, 445.5, 397.4, 363.4, 433.6]),
+            ("Basalt 1D Chain (ABBA)", (59, 130, 246), [544.9, 548.8, 463.7, 401.4, 363.4, 436.7]),
+            ("SM120 Tree 1-Slot (ABBA)", (234, 88, 12), [647.8, 584.7, 458.1, 423.1, 368.0, 447.6]),
+            ("SM120 Tree Wide (1-Slot)", (220, 38, 38), [710.3, 607.5, 467.2, 408.6, 374.8, 453.2]),
         ],
-        ymax=650,
-        badges=["+18.1%", "+5.0%", "+0.7%", "+1.8%", "+0.2%", "5.13x (+1.7%)"],
+        ymax=800,
+        badges=["+30.4%", "+10.7%", "+0.8%", "+5.4%/+1.8%", "+3.2%", "5.34x (+3.8%)"],
         badge_color=(15, 118, 110),
     )
 

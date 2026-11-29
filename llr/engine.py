@@ -2008,6 +2008,7 @@ class LLREngine:
                 depth_override: int | None = None
                 if (
                     use_graft
+                    and sampling.is_greedy
                     and self.config.enable_hybrid_half_draft
                     and pending_spine is not None
                     and pending_spine.total_len >= 3
@@ -2118,6 +2119,7 @@ class LLREngine:
                         max_tree_nodes=stitch_cap,
                         max_step_depth=max_step_depth,
                         min_match_len=self.config.suffix_min_match_len,
+                        is_greedy=sampling.is_greedy,
                     )
 
             # Pillar 2: Strictly-causal Hardware-Calibrated DP bucket & subtree optimization
@@ -2253,7 +2255,7 @@ class LLREngine:
                         compute_entropies=need_ent,
                         probs_cache=probs_cache,
                     )
-                    if use_graft_fp and pending_spine is not None:
+                    if use_graft_fp and sampling.is_greedy and pending_spine is not None:
                         gate_dec = self.edit_gate.evaluate(pending_spine)
                         pending_fast_path = gate_dec.bypass_draft
 

@@ -218,7 +218,7 @@ def test_sm120_heavy_child_last_lifo_bound() -> None:
     assert ms_cb == 3 and ms_cb <= int(math.floor(math.log2(l_cb)))
 
     rng = random.Random(2026)
-    for _ in range(2000):
+    for _ in range(20000):
         ch: dict[int, list[int]] = {i: [] for i in range(16)}
         for u in range(1, 16):
             ch[rng.randrange(0, u)].append(u)
