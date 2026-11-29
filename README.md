@@ -8,7 +8,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.1%2B-EE4C2C.svg)](https://pytorch.org/)
 [![Lossless](https://img.shields.io/badge/Distribution-100%25_Mathematically_Lossless-16a34a.svg)](#mathematical-losslessness)
-[![Tests](https://img.shields.io/badge/Tests-35%2F35_PyTest_%2B_12%2F12_Basalt%2FStrata_C%2B%2B20%2FCUDA-2563eb.svg)](#mathematical-losslessness)
+[![Tests](https://img.shields.io/badge/Tests-35%2F35_PyTest_%2B_16%2F16_Basalt%2FStrata_C%2B%2B20%2FCUDA-2563eb.svg)](#mathematical-losslessness)
 
 </div>
 
@@ -37,9 +37,12 @@
   - **`Qwen3-8B` + EAGLE-3**: Code-Edit **`60.21 tok/s (4.18×, +43.9% vs Triton E3-Tree)`**, HumanEval **`57.73 (4.00×, +31.9%)`**, GSM8K **`49.46 (3.43×)`**, MT-Bench `T=0.7` **`32.98 (+4.4%)`**; External Tier-2 Corpus proof **`+6.5%`** with **`2.5×`** more Fast-Path hits (`123/137`).
   - **`Llama-3.1-8B-Instruct` + RedHatAI EAGLE-3** (`0/88` mismatches): Code-Edit **`61.30 tok/s (4.10×, +18.5% vs Triton E3-Tree)`**, HumanEval **`54.20 (3.62×, +4.9%)`**, GSM8K **`50.80 (3.40×)`**, MT-Bench **`40.71 (2.72×)`**.
   - **`Qwen2.5-7B-Instruct` + `0.5B` (Odd `G=7` GQA, `0/72` mismatches)**: Code-Edit **`42.98 tok/s (2.66×, +49.5% vs Std-SD)`**, HumanEval **`29.13 (+23.2%)`**, GSM8K **`34.45 (+22.4%)`**, MT-Bench **`22.52 (+33.9%)`**.
-- **Blackwell G4 96GB (`RTX PRO 6000` SM120) Hybrid Gated-DeltaNet + MoE (Basalt C++20/CUDA)**:
-  - **`Qwen3.8-27B NVFP4` (100% VRAM-resident, ABBA `OFF/ON/ON/OFF`, `11/11` bit-exact)**: **`+18.14%`** on Turn-2 `code_edit_2` (`445.05 → 525.79 tok/s`), positive zero-regression gains across **all 4 categories** (`426.49 → 433.57 tok/s`, **`5.13×`** vs Plain AR `84.46 tok/s`).
-  - **Real Blackwell SM120 CUDA Fork-Join Gated-DeltaNet Tree Kernel** ([gdn_tree_window.cu](integrations/basalt/src/kernels/cuda/gdn_tree_window.cu), `5/5` Basalt `ctest` passing): **`0.00e+00`** bit-exact parity vs Basalt's upstream `dec_gdn_rec_split`, **zero global HBM checkpoint writes**, **zero extra shared memory (`40,576 B`)** for 4-branch fan-out trees via LIFO shared-memory union with `wab`, **`39.62 μs/layer`** (**`1.36×`** faster than 4 separate linear chains `53.89 μs`), and a provable Heavy-Child-Last DFS upper bound (**Proposition 1**: $D_{\text{fork}} \le \lfloor \log_2 L \rfloor \le 3 \implies \le 69.2\,\text{KB} < 99\,\text{KB}$ for **every** 16-node tree!).
+- **Blackwell G4 96GB (`RTX PRO 6000` SM120) Hybrid Gated-DeltaNet + Full-Attention GQA + DFlash 2 (Basalt C++20/CUDA)**:
+  - **End-to-End SM120 Multi-Branch Tree Verifier Inside Basalt** ([integrations/basalt/](integrations/basalt/README.md), `BASALT_LLR_TREE=1`, passes **4/4 Basalt CI checks** & **4/4 SM120 `ctest`**): wires our **Fused 4-Block SM120 Cluster Fork-Join GDN Kernel** (`dec_gdn_rec_tree_fused_dev`, `early_trigger` PDL overlap, `0.000e+00` / `0` BF16 mismatches), **Zero-Extra-SMEM `n_slots=1` 2-blocks/SM occupancy** (`32.3 KB` at `T<=8`, `43.0 KB` at `T=16` -> **`36.9 μs/layer`** vs `53.3 μs` at `n_slots=2` `55.3 KB`, **`1.44×` faster**, only `+0.39 ms` across 48 GDN layers vs linear!), **Tree-Masked GQA + FP16/INT8/NVFP4 KV Compaction** (`0` mismatches), GPU DFlash2 Markov Tree extractor (`candidate_tree_kernel`), and Hardware-Aligned 2-Regime (`T ∈ {8, 16}`) Tree Planner directly into `Qwen3.8-27B-QUASAR-NVFP4`:
+    - **ABBA (`Chain / Tree / Tree / Chain`)**: **`436.71 → 447.64 tok/s` (`+2.50%`, `5.28×` vs Plain AR `84.82 tok/s`, `10/11` exact match; `11/11` at `T<=8`)**, with **`+6.53%`** on `code_edit` (`584.71 tok/s`) and **`+5.41%`** on `structured` (`423.14 tok/s`).
+    - **Wide 2-Regime (`BASALT_LLR_TREE_WIDE=1`)**: **`453.17 tok/s` (`+3.77%`, `5.34×` vs Plain AR)** — **ALL 4 categories positive simultaneously** (`code_edit 607.54` **`+10.69%`**, `humaneval 374.84` **`+3.16%`**, `gsm8k 467.21` **`+0.77%`**, `structured 408.55` **`+1.78%`**), peaking at **`710.32 tok/s` (`+30.4%`, `8.37×` vs AR)** on `code_edit_3`!
+  - **1D Linear Route C v2/v3 (`BASALT_LLR=1`, ABBA `OFF/ON/ON/OFF`, `11/11` bit-exact)**: **`+18.14%`** on Turn-2 `code_edit_2` (`445.05 → 525.79 tok/s`), zero-regression across all 4 categories (`426.49 → 433.57 tok/s`).
+  - **Provable Heavy-Child-Last DFS LIFO Bound (Proposition 1)**: $D_{\text{fork}} \le \lfloor \log_2 L \rfloor \le 3 \implies \le 69.2\,\text{KB} < 99\,\text{KB}$ for **every** 16-node tree, and $D_{\text{fork}} \le 1 \implies 43.0\,\text{KB}$ (`+0 B` extra SMEM, 2 blocks/SM) for all main-spine + sibling-chain trees!
 - **Long-Context Scaling (`512 → 8192`) & Full Stochastic Temperature Robustness (`T = 0.0 → 1.0`, `Qwen3-8B` BF16 on L4)**:
   - **Triton Dynamic-KV GQA (`B=48`, 8K cap)**: **`1.57×`** faster than Static-KV HF SDPA at `L=512` (`77.35 vs 121.78 ms`) and **`1.52×`** faster than Dynamic-KV HF SDPA at `L=8192` (`90.45 vs 137.87 ms`, **`4.2×`** flatter slope!).
   - **Stochastic Sampling (`top_p=0.9`, `N=12` mixed)**: LLR **expands** its gain over Vanilla EAGLE-3 Tree from **`+24.0%`** (`T=0.0`: `52.51 vs 42.36`) to **`+26.1%`** (`T=0.6`), **`+29.6%`** (`T=0.8`: `47.07 vs 36.33`), and **`+27.5%`** (`T=1.0`: `47.05 vs 36.90`), backed by a **30,000-trial full-pipeline Pearson $\chi^2$ audit** (`p > 0.01` across all 6 regimes).
@@ -57,7 +60,7 @@
 4. **Roofline Target Fusion + Zero-Dependency Quantization (`llr/target_opt.py`, `llr/quant.py`)**: `F.rms_norm` + fused `QKV` + fused `GateUp` + single-pass Triton SwiGLU stacked with Per-Token Rowwise FP8 and Single-Weight-Read Split-K W4A16 INT4 (`5.73 GiB` for 8B, `20.07 GiB` for 32B!).
 5. **Hardware-Calibrated DP Tree & Online EMA Controller (`llr/tree_dp.py`, `llr/adaptive.py`)**: Strictly-causal dynamic bucket & frontier control (`LLRConfig.ultra()` / `LLRConfig.recommended()`).
 6. **Basalt & Strata C++20 / SM120-CUDA Integrations (`integrations/basalt/`, `integrations/strata/`)**:
-   - **Basalt (`v0.5.7+` HEAD `3a47e03`)**: Zero-regression Route C v2/v3 patch (`BASALT_LLR=1`, Top-K harvesting, `BASALT_LLR_CORPUS_FILE`), C++20 `DeltaNetTreeVerifier`, native Blackwell SM120 CUDA Fork-Join kernel (`gdn_tree_window.cu`), plus self-contained Colab G4 notebook ([notebooks/colab_llm_unified_LLR_Bench.ipynb](notebooks/colab_llm_unified_LLR_Bench.ipynb)).
+   - **Basalt (`v0.5.7+` HEAD `148bc44`)**: Complete **End-to-End SM120 Multi-Branch Tree Verifier** ([integrations/basalt/apply_llr_tree_patch.py](integrations/basalt/apply_llr_tree_patch.py), `BASALT_LLR_TREE=1` — fused 4-block SM120 cluster GDN kernel, tree-masked GQA + FP16/INT8/NVFP4 KV compaction, GPU DFlash2 Markov tree extractor, and 2-regime `T∈{8,16}` planner), plus 1D linear Route C v2/v3 (`apply_llr_patch.py`, `BASALT_LLR=1`), C++20 `DeltaNetTreeVerifier`, and self-contained Colab G4 notebook ([notebooks/colab_llm_unified_LLR_Bench.ipynb](notebooks/colab_llm_unified_LLR_Bench.ipynb)).
    - **Strata (`v0.2.23+` HEAD `4560d03`)**: Backend-agnostic C++20 `strata::spec::DraftSource` plugin ([integrations/strata/](integrations/strata/README.md), `+17 / -3` lines across 5 upstream files, `STRATA_LLR=1` + `STRATA_LLR_CORPUS_FILE` with `--lookup-chain`), compiling across CPU, CUDA, HIP, Metal, and SYCL (`7/7` Strata `ctest` passing, `2.50×` multi-turn step speedup, `60/60` 3-way counterfactual spine salvage, `0` regression on unseen text).
 
 ---
@@ -161,25 +164,28 @@ See [integrations/serving/README.md](integrations/serving/README.md) for complet
 | **`Qwen3-32B`** (G4) | **Fused Ops + Split-K W4A16 v2 + FP8 Head** | **20.07 GiB** | **`16.2 / 34.5 / 37.0 / 43.5`** | **Code-Edit** | 59.35 | **84.11** (`err=0`) | 104.75 | **127.98** (`err=0`) | **6.34×** (`+22.2%` vs Tree) |
 | **`Qwen3-32B`** (G4) | **Fused Ops + Split-K W4A16 v2 + FP8 Head** | **20.07 GiB** | **`16.2 / 34.5 / 37.0 / 43.5`** | **HumanEval** | 60.30 | 52.33 (`err=0`) | 94.90 | **107.17** (`err=0`) | **5.28×** (`+12.9%` vs Tree) |
 
-### C. Blackwell G4 96GB Hybrid Linear-Attention (Basalt C++20 `Qwen3.8-27B NVFP4` + Live SM120 CUDA Fork-Join Kernel)
+### C. Blackwell G4 96GB Hybrid Linear-Attention (Basalt C++20 `Qwen3.8-27B NVFP4` — End-to-End SM120 Multi-Branch Tree vs 1D Chain)
 
-| Category (`--spec 16`, 100% VRAM-resident, Plain AR = `84.46 tok/s`) | Basalt Native (`OFF`) | **Basalt + LLR v2/v3 (`ON`)** | Delta (`11/11` Bit-Exact) |
-|---|---:|---:|---:|
-| **Code-Edit Turn-2 (`code_edit_2`)** | 445.05 tok/s | **525.79 tok/s** | **+18.14%** |
-| **Code-Edit Category Avg** | 535.53 tok/s | **562.37 tok/s** | **+5.01%** |
-| **Structured JSON** (`json_2`: `+3.12%`) | 390.27 tok/s | **397.39 tok/s** | **+1.82%** |
-| **GSM8K Math** | 442.47 tok/s | **445.47 tok/s** | **+0.68%** |
-| **HumanEval Code** | 362.65 tok/s | **363.44 tok/s** | **+0.22%** |
-| **Overall ABBA Mean** | 426.49 tok/s (`5.05×`) | **433.57 tok/s (`5.13×`)** | **+1.66% (Zero Regression)** |
+**End-to-End Serving on `Qwen3.8-27B-QUASAR-NVFP4` (`--spec 16`, 100% VRAM-resident, `11` prompts × `256` tok, Plain AR = `84.82 tok/s`)**:
 
-**Live Blackwell SM120 CUDA Fork-Join Gated-DeltaNet Kernel (`gdn_tree_window.cu`, `nvcc 13.0.88 -arch=sm_120`, 500-iter microbenchmark at `Qwen3.8-27B` geometry `n_embd=5120, h_k=16, h_v=48, S=128, N=16`)**:
+| Mode | `code_edit` | `humaneval` | `gsm8k` | `structured` | **Overall** | vs AR / vs Chain | Exact Match |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Plain AR (`--spec 0`) | 84.57 | 84.92 | 84.92 | 84.88 | **84.82 tok/s** | 1.00× / — | 11/11 (ref) |
+| Upstream Basalt 1D Chain (ABBA) | 548.84 | 363.36 | 463.66 | 401.41 | **436.71 tok/s** | 5.15× / baseline | **11/11** |
+| **Basalt + SM120 Tree 1-Slot (`BASALT_LLR_TREE=1`, ABBA)** | **584.71** (`+6.53%`) | **367.99** (`+1.28%`) | 458.06 (`-1.21%`) | **423.14** (`+5.41%`) | **447.64 tok/s** | **5.28× / +2.50%** | **10/11** (`11/11` at `T<=8`) |
+| **Basalt + SM120 Tree 1-Slot Wide (`WIDE=1`)** | **607.54** (`+10.69%`) | **374.84** (`+3.16%`) | **467.21** (`+0.77%`) | **408.55** (`+1.78%`) | **453.17 tok/s** | **5.34× / +3.77%** | **9/11** (`710.3 tok/s` peak!) |
+| Basalt + 1D LLR Route C v2/v3 (`BASALT_LLR=1`, ABBA) | 562.37 (`+5.01%`) | 363.44 (`+0.22%`) | 445.47 (`+0.68%`) | 397.39 (`+1.82%`) | 433.57 tok/s | 5.13× / +1.66% | **11/11** (`+18.1%` Turn-2) |
 
-| Kernel Configuration | LIFO Slots | SMEM / Block | Max Error | Latency / Layer | 36-Layer Total | vs Naive Chains |
-|---|---:|---:|---:|---:|---:|---:|
-| Basalt Upstream Linear `dec_gdn_rec_split` (`T=16`) | 0 | 40,576 B | Reference | 28.77 μs | 1.036 ms | — |
-| **LLR SM120 `dec_gdn_rec_tree` (Star 4-Branch, `D_fork=1`)** | **1** | **40,576 B (+0 B!)** | **`0.00e+00`** | **39.62 μs** | **1.426 ms** | **`1.36×`** (vs 53.89 μs) |
-| **LLR SM120 `dec_gdn_rec_tree` (Nested 3-Fork 5-Branch, `D_fork=2`)** | **2** | **52,864 B** | **`0.00e+00`** | **56.34 μs** | **2.028 ms** | **`1.17×`** (vs 65.66 μs) |
-| **LLR SM120 `gdn_tree_commit` (4-token accepted non-contiguous path)** | — | 1,536 B | **`0.00e+00`** | **10.24 μs** | **0.369 ms** | — |
+**Live Blackwell SM120 CUDA Fork-Join Gated-DeltaNet Kernel (`gdn_tree_window.cu`, `nvcc 13.0.88 -arch=sm_120`, `Qwen3.8-27B` geometry `n_embd=5120, h_k=16, h_v=48, S=128`)**:
+
+| Kernel Configuration | LIFO Slots | SMEM / Block | Max Error | Latency / Layer | 48-Layer Total | Occupancy / Speedup |
+|---|---:|---:|---:|---:|---:|---|
+| Upstream Linear Fused Cluster `dec_gdn_rec` (`T=8 / T=16`) | 0 | 32.2 / 42.9 KB | Reference | 18.2 / 28.7 μs | 0.88 / 1.38 ms | 2 blocks/SM (baseline) |
+| **SM120 Fused Cluster Tree `dec_gdn_rec_tree_fused_dev` (`T=8`, `D_fork=1`)** | **1** | **32,320 B (+128 B)** | **`0.000e+00`** | **20.2 μs** | **0.97 ms** | **2 blocks/SM (+0.09 ms / 48L)** |
+| **SM120 Fused Cluster Tree `dec_gdn_rec_tree_fused_dev` (`T=16`, `D_fork=1`)** | **1** | **43,008 B (+128 B)** | **`0.000e+00`** | **36.9 μs** | **1.77 ms** | **2 blocks/SM (`1.44×` vs 2-slot!)** |
+| SM120 Fused Cluster Tree `dec_gdn_rec_tree_fused_dev` (`T=16`, `D_fork=2`) | 2 | 55,296 B | `0.000e+00` | 53.3 μs | 2.56 ms | 1 block/SM (fallback tier) |
+| Non-Cluster Split `dec_gdn_rec_tree` (Star 4-Branch, `D_fork=1`, `T=16`) | 1 | 40,576 B (+0 B) | `0.000e+00` | 39.62 μs | 1.90 ms | `1.36×` vs 4 naive chains (53.89 μs) |
+| Multi-Layer `gdn_tree_commit_layers` (4-token non-contiguous path) | — | 1,536 B | `0.000e+00` | 10.24 μs | 0.49 ms | Single-launch pipelined across 48L |
 
 ---
 
@@ -191,7 +197,7 @@ Run the complete **35-test** Python verification suite locally (CPU or CUDA):
 pytest -v
 ```
 
-And inside Basalt (`integrations/basalt/`), all **5 C++20/SM120-CUDA `ctest` suites** (`suffix_drafter_test`, `draft_policy_test`, `llr_regrafter_test`, `deltanet_tree_verify_test`, `gdn_tree_cuda_test`) pass in `0.49s` on Blackwell G4, proving `0.00e+00` bit-exact parity for both C++20 and SM120 CUDA Fork-Join Gated-DeltaNet tree verification and non-contiguous path commits.
+And inside Basalt (`integrations/basalt/`), both the **4 end-to-end SM120 tree `ctest` suites** (`tree_e2e_cuda_test`, `dense_ops_parity`, `suffix_drafter_test`, `draft_policy_test` in `1.51s`, plus 4/4 Basalt CI checks) and the **5 1D/kernel `ctest` suites** (`llr_regrafter_test`, `deltanet_tree_verify_test`, `gdn_tree_cuda_test`, ...) pass on Blackwell G4, proving `0.000e+00` bit-exact parity (`0` BF16 mismatches) for fused 4-block SM120 cluster Gated-DeltaNet tree verification, multi-layer path commits, and `0`-mismatch FP16/INT8/NVFP4 KV compaction.
 
 ---
 

@@ -1,0 +1,1276 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 169d941..e00ea50 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -658,6 +658,7 @@ add_library(kernels STATIC src/kernels/cuda/quantize_act.cu
+                         src/kernels/cuda/wait_abort.cu
+                         src/kernels/cuda/iq_kernels.cu
+                         src/kernels/cuda/gdn_window.cu
++                        src/kernels/cuda/gdn_tree_window.cu
+                         src/kernels/cuda/gdn_commit.cu
+                         src/kernels/cuda/gdn_prompt.cu
+                         src/kernels/cuda/dense_ops.cu
+@@ -1086,6 +1087,11 @@ add_executable(dense_ops_parity tests/kernels/dense_ops_parity.cpp)
+ target_link_libraries(dense_ops_parity PRIVATE kernels ${_gpu_runtime_target})
+ basalt_gpu_test(NAME dense_ops_parity COMMAND dense_ops_parity)
+ set_tests_properties(dense_ops_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
++add_executable(tree_e2e_cuda_test tests/kernels/tree_e2e_cuda_test.cpp)
++target_include_directories(tree_e2e_cuda_test PRIVATE ${_gpu_include_directories})
++target_link_libraries(tree_e2e_cuda_test PRIVATE kernels spec ${_gpu_runtime_target})
++basalt_gpu_test(NAME tree_e2e_cuda_test COMMAND tree_e2e_cuda_test)
++set_tests_properties(tree_e2e_cuda_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+ add_executable(nvfp4_planes_test tests/kernels/nvfp4_planes_test.cpp)
+ target_link_libraries(nvfp4_planes_test PRIVATE kernels ${_gpu_runtime_target})
+ basalt_gpu_test(NAME nvfp4_planes_test COMMAND nvfp4_planes_test)
+diff --git a/include/basalt/kernels/dense_ops.hpp b/include/basalt/kernels/dense_ops.hpp
+index f2b2e39..18585b1 100644
+--- a/include/basalt/kernels/dense_ops.hpp
++++ b/include/basalt/kernels/dense_ops.hpp
+@@ -108,4 +108,24 @@ void candidate_path(const float* lp_rows, int stride, int top, const float* h, c
+                     int rank, const int32_t* anchor, int n, int32_t* ids, float* conf, const CandidateDraw& draw,
+                     void* stream);
+ 
++constexpr int kDraftTreeMax = 16;
++
++/// Best-first Markov candidate tree extracted in one pass from a block drafter's selector.
++/// Node 0 is the anchor (`parent[0] = -1`, `depth[0] = 0`, `reach[0] = 1.0f`); nodes `1..n_nodes-1` are ordered
++/// by descending joint reach probability so every prefix `0..T-1` is a valid connected optimal tree of size `T`.
++struct DraftTree {
++    int32_t n_nodes = 0;
++    int32_t token[kDraftTreeMax] = {};
++    int32_t parent[kDraftTreeMax] = {};
++    int32_t depth[kDraftTreeMax] = {};
++    float cond_p[kDraftTreeMax] = {};
++    float reach[kDraftTreeMax] = {};
++    uint8_t on_main[kDraftTreeMax] = {};
++};
++
++/// Builds a best-first `DraftTree` of up to `max_nodes` nodes (`<= kDraftTreeMax`) over `n_pos` block-drafter slots
++/// using the selector's bilinear transition `(lp_rows, h, pred, succ)` in a single GPU block.
++void candidate_tree(const float* lp_rows, int stride, int top, const float* h, const uint16_t* pred, const uint16_t* succ,
++                    int rank, const int32_t* anchor, int n_pos, int max_nodes, DraftTree* out_tree, void* stream);
++
+ }  // namespace basalt::kernels
+diff --git a/include/basalt/kernels/gqa_attn.hpp b/include/basalt/kernels/gqa_attn.hpp
+index a88a196..d6f8678 100644
+--- a/include/basalt/kernels/gqa_attn.hpp
++++ b/include/basalt/kernels/gqa_attn.hpp
+@@ -56,10 +56,29 @@ struct KvFar {
+ /// spans plus the window's rows).
+ size_t gqa_decode_scratch_floats(int64_t max_cells, int T, int n_head, int head_dim = 256);
+ /// `pos_dev` (optional): pos0 read from the device instead, the grid sized for `max_cells` (a captured window).
++/// `tree_mask_dev` (optional): device array of T uint32_t ancestor bitmasks for tree verification (bit j of
++/// tree_mask_dev[t] is 1 iff tree node j is an ancestor of or equal to node t; cells below pos0 remain fully visible).
+ void gqa_decode_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, int n_head, int n_kv,
+                      int64_t pos0, int T, float* scratch, int64_t max_cells, float* out, void* stream,
+                      const int32_t* pos_dev = nullptr, KvInt8 q8 = {}, const float* gate_q = nullptr,
+-                     uint16_t* gated16 = nullptr, KvFar far_kv = {});
++                     uint16_t* gated16 = nullptr, KvFar far_kv = {}, const uint32_t* tree_mask_dev = nullptr);
++/// In-place KV cache compaction after non-contiguous tree path acceptance: copies cell `pos0 + path_nodes[i]` to
++/// cell `pos0 + i` for `i = 0..keep-1` (`path_nodes` strictly increasing, `path_nodes[0] == 0`, `keep <= 16`).
++/// Supports fp16, int8, NVFP4, and streamed (`far_kv`) caches. No-op when `path_nodes[i] == i` for all `i`.
++void gqa_compact_kv_path(uint16_t* k_cache, uint16_t* v_cache, int n_kv, int head_dim, int64_t pos0,
++                         const int32_t* path_nodes, int keep, void* stream, KvInt8 q8 = {}, KvFar far_kv = {});
++
++constexpr int kMaxCompactLayers = 32;
++struct KvCompactLayers {
++    int n_layers = 0;
++    uint16_t* kc[kMaxCompactLayers] = {};
++    uint16_t* vc[kMaxCompactLayers] = {};
++    KvInt8 q8[kMaxCompactLayers] = {};
++    KvFar far_kv[kMaxCompactLayers] = {};
++};
++/// Single-launch multi-layer KV compaction across all `layers.n_layers` attention layers in parallel (1 block/layer).
++void gqa_compact_kv_path_layers(const KvCompactLayers& layers, int n_kv, int head_dim, int64_t pos0,
++                                const int32_t* path_nodes, int keep, void* stream);
+ /// (gate_q, gated16: also each head's output times sigmoid of its gate, q_full [T][n_head][512]'s second half, as bf16
+ /// rows [T][n_head * 256] into gated16 (bitwise attn_gate, then rounded); `out` may then be null.)
+ /// One window of each of several sequences (a batch window's segments) in one launch: segment k's rows follow segment
+diff --git a/include/basalt/model/adapter.hpp b/include/basalt/model/adapter.hpp
+index 9317550..8924a35 100644
+--- a/include/basalt/model/adapter.hpp
++++ b/include/basalt/model/adapter.hpp
+@@ -31,6 +31,9 @@ struct ConversationKv;
+ struct Json;
+ class LoadPlan;
+ }
++namespace basalt::kernels {
++struct DraftTree;
++}
+ namespace basalt::program {
+ struct CommonOptions;
+ struct ProbeEnv;
+@@ -128,6 +131,12 @@ struct DecodeRequest {
+     /// Rows 1 .. n_tokens-1 are the drafts the session's own drafter left last (draft_end), in order. A sampled window may
+     /// then keep each by the drafter's proposal (speculative sampling) instead of comparing it with its own draw.
+     bool drawn_drafts = false;
++    /// Optional DFS-ordered tree verification metadata (all non-null to enable tree decode; null = linear chain).
++    const int32_t* tree_parent = nullptr;     ///< [n_tokens]: parent[0] = -1, 0 <= parent[t] < t
++    const int32_t* tree_depth = nullptr;      ///< [n_tokens]: depth[0] = 0, depth[t] = depth[parent[t]] + 1
++    const uint32_t* tree_mask = nullptr;      ///< [n_tokens]: ancestor bitmask (bit j = 1 iff j is ancestor/self of t)
++    const int32_t* tree_fork_slot = nullptr;  ///< [n_tokens]: LIFO recurrent checkpoint slot (-1 if non-fork)
++    int tree_n_slots = 0;                     ///< number of LIFO fork checkpoint slots used by this tree
+ };
+ 
+ struct PrefillRequest {
+@@ -218,6 +227,12 @@ public:
+     /// session that makes its drafts in turn may stop before the first draft `need` rules out (when set): no window
+     /// would verify it, so only its time is at stake.
+     virtual Result draft_end(int32_t* ids, float* conf, int max_n, int& n, const DraftNeed& need) { (void) ids; (void) conf; (void) max_n; (void) n; (void) need; return {Status::NotImplemented, "this model has no drafter"}; }
++    /// Whether this session supports multi-branch tree verification and block-drafter candidate trees.
++    virtual bool draft_tree_supported() const { return false; }
++    /// Copies the candidate tree produced by the last `draft_begin` pass into `out`.
++    virtual Result draft_end_tree(kernels::DraftTree& out) { (void) out; return {Status::NotImplemented, "this model has no draft tree"}; }
++    /// Records the accepted node indices `path[0..len)` (root-first, strictly increasing) of the last tree decode_window.
++    virtual void set_tree_path(const int32_t* path, int len) { (void) path; (void) len; }
+     /// Rows row0..row0+n of the last decoded window: picks[t]'s log probability and the row's `top` likeliest tokens,
+     /// kernels::kLogprobStride floats a row to the host `out` (basalt/kernels/logprobs.hpp).
+     virtual Result row_logprobs(int row0, int n, const int32_t* picks, int top, float* out) { (void) row0; (void) n; (void) picks; (void) top; (void) out; return {Status::NotImplemented, "this model keeps no logits"}; }
+diff --git a/src/dense/forward.cpp b/src/dense/forward.cpp
+index b436736..5964312 100644
+--- a/src/dense/forward.cpp
++++ b/src/dense/forward.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <cstdlib>
+ #include <initializer_list>
+ #include <cstddef>
+ #include <vector>
+@@ -274,7 +275,7 @@ kernels::DecRecArgs gdn_args(Model& m, const Layer& L) {
+ }
+ 
+ void win_attn(Model& m, const Layer& L, uint16_t* kc, uint16_t* vc, int T, int64_t pos, cudaStream_t s,
+-              kernels::KvInt8 q8 = {}, kernels::KvFar far_kv = {}) {
++              kernels::KvInt8 q8 = {}, kernels::KvFar far_kv = {}, const uint32_t* tree_mask_dev = nullptr) {
+     const Geometry& g = m.g;
+     WindowScratch& b = m.ws;
+     const int H = g.n_embd;
+@@ -285,7 +286,7 @@ void win_attn(Model& m, const Layer& L, uint16_t* kc, uint16_t* vc, int T, int64
+                              pos, s, 256, true, 0, b.pos0, q8, far_kv);
+     const bool gated = on_wg(L.o.type);   // the merge gates and readies the rows for o
+     kernels::gqa_decode_attn(b.qo, kc, vc, g.n_head, g.n_kv, pos, T, b.attn, m.o.max_context, gated ? nullptr : b.ao, s, b.pos0, q8,
+-                             gated ? b.qfull : nullptr, gated ? (uint16_t*) b.xq : nullptr, far_kv);
++                             gated ? b.qfull : nullptr, gated ? (uint16_t*) b.xq : nullptr, far_kv, tree_mask_dev);
+     win_attn_out(m, L, T, s);
+ }
+ 
+@@ -308,6 +309,26 @@ void win_gdn(Model& m, SessionState& st, const Layer& L, int gi, int T, cudaStre
+     prod_add(m, L.out, on_wg(L.out.type) ? b.xq : wact(m, b.y, L.out.type, g.value_width(), T, s), b.x, T, s);
+ }
+ 
++void win_gdn_tree(Model& m, SessionState& st, const Layer& L, int gi, int T, int max_slots, cudaStream_t s) {
++    const Geometry& g = m.g;
++    WindowScratch& b = m.ws;
++    const int H = g.n_embd, C = g.conv_channels();
++    const void* xq = wnorm(m, b.x, L.attn_norm, b.xn, L.qkv.type, H, T, g.eps, s);
++    float* qkv = st.rec_qkv + (size_t) gi * kWindow * C;
++    prod_group(m, b.xn, xq, L.qkv.type, {{&L.qkv, qkv}, {&L.z, b.z}}, T, s);
++    kernels::DecRecArgs a = gdn_args(m, L);
++    a.state = st.gdn + (size_t) gi * st.gdn_floats;
++    a.qkv = qkv;
++    a.h = st.rec_h + (size_t) gi * kWindow * C;
++    a.gate = st.rec_gate + (size_t) gi * kWindow * g.gdn_v_heads;
++    a.beta = st.rec_beta + (size_t) gi * kWindow * g.gdn_v_heads;
++    if (on_wg(L.out.type)) { a.y16 = (uint16_t*) b.xq; a.y = nullptr; }
++    // Single fused 4-block SM120 cluster kernel with early_trigger=true (mirrors win_gdn!).
++    // max_slots=1 uses 32.3 KB (T<=8) / 43.0 KB (T<=16) SMEM -> 2 blocks/SM on SM120 (zero SMEM overhead over linear!).
++    kernels::dec_gdn_rec_tree_fused_dev(a, T, b.tree_topo, max_slots, s);
++    prod_add(m, L.out, on_wg(L.out.type) ? b.xq : wact(m, b.y, L.out.type, g.value_width(), T, s), b.x, T, s);
++}
++
+ // The routed-expert FFN's second half for T rows whose normed FP32 rows are xn and whose shared expert's output is `shared`
+ // [T][hidden]: the router picks the experts, which run in tiles of kMoeTile rows, and their sum and the gated shared expert
+ // join the BF16 residual.
+@@ -697,6 +718,57 @@ void commit_window(Model& m, SessionState& st, int n, cudaStream_t s) {
+     kernels::gdn_commit_layers(a, s, 64, n);
+ }
+ 
++void commit_window_tree(Model& m, SessionState& st, const kernels::TreeCommitPath& path, cudaStream_t s) {
++    const Geometry& g = m.g;
++    const int C = g.conv_channels();
++    if (m.n_gdn == 0 || path.len <= 0 || !st.tree_path_dev) return;
++    cudaMemcpyAsync(st.tree_path_dev, &path, sizeof(kernels::TreeCommitPath), cudaMemcpyHostToDevice, s);
++    kernels::GdnCommitLayers a;
++    a.state = st.gdn;
++    a.h = st.rec_h;
++    a.qkv = st.rec_qkv;
++    a.gate = st.rec_gate;
++    a.beta = st.rec_beta;
++    a.state_stride = st.gdn_floats;
++    a.h_stride = (size_t) kWindow * C;
++    a.gb_stride = (size_t) kWindow * g.gdn_v_heads;
++    a.C = C;
++    a.h_k = g.gdn_k_heads;
++    a.h_v = g.gdn_v_heads;
++    a.n_layers = m.n_gdn;
++    a.n_keep = nullptr;
++    kernels::gdn_tree_commit_layers(a, st.tree_path_dev, path.len, s, 64);
++}
++
++void compact_kv_tree(Model& m, SessionState& st, int64_t pos0, const kernels::TreeCommitPath& path, cudaStream_t s) {
++    if (m.n_attn == 0 || path.len <= 1) return;
++    const Geometry& g = m.g;
++    if (m.n_attn <= kernels::kMaxCompactLayers) {
++        kernels::KvCompactLayers layers;
++        layers.n_layers = m.n_attn;
++        for (int ai = 0; ai < m.n_attn; ++ai) {
++            layers.kc[ai] = st.kc[(size_t) ai];
++            layers.vc[ai] = st.vc[(size_t) ai];
++            layers.q8[ai] = st.kq[(size_t) ai];
++            layers.far_kv[ai] = st.far_kv[(size_t) ai];
++        }
++        kernels::gqa_compact_kv_path_layers(layers, g.n_kv, g.head_dim, pos0, path.nodes, path.len, s);
++        return;
++    }
++    for (int ai = 0; ai < m.n_attn; ++ai) {
++        kernels::gqa_compact_kv_path(st.kc[(size_t) ai], st.vc[(size_t) ai], g.n_kv, g.head_dim, pos0, path.nodes,
++                                     path.len, s, st.kq[(size_t) ai], st.far_kv[(size_t) ai]);
++    }
++}
++
++bool llr_tree_enabled() {
++    static const bool on = [] {
++        const char* v = std::getenv("BASALT_LLR_TREE");
++        return v != nullptr && v[0] != '\0' && v[0] != '0';
++    }();
++    return on;
++}
++
+ namespace {
+ 
+ // The block drafter's features of target layer j: its rows (`rows16`, the BF16 residual after it) through its block of the
+@@ -776,6 +848,31 @@ void window_body(Model& m, SessionState& st, int T, int64_t pos) {
+     if (st.hid) cudaMemcpyAsync(st.hid, b.xn, (size_t) T * H * sizeof(float), cudaMemcpyDeviceToDevice, s);   // the drafter's
+ }
+ 
++void window_body_tree(Model& m, SessionState& st, int T, int64_t pos, int max_slots) {
++    const Geometry& g = m.g;
++    const Weights& w = m.wd;
++    WindowScratch& b = m.ws;
++    const cudaStream_t s = st.stream;
++    const int H = g.n_embd;
++    kernels::PdlScope pdl(true);
++    if (m.lb == 0) embed_rows(m, b.tok, T, s);
++    window_layers(m, T, st.dacc, [&](int il) {
++        const Layer& L = w.layers[(size_t) il];
++        if (L.kind == Mixer::Gdn) {
++            win_gdn_tree(m, st, L, m.gdn_index[(size_t) il], T, max_slots, s);
++        } else {
++            const int ai = m.attn_index[(size_t) il];
++            win_attn(m, L, st.kc[(size_t) ai], st.vc[(size_t) ai], T, pos, s, st.kq[(size_t) ai], st.far_kv[(size_t) ai],
++                     b.tree_mask);
++        }
++        win_ffn(m, L, T, s);
++    }, s);
++    if (m.lb > 0) return;
++    const bool need_xn = st.hid != nullptr || !on_wg(w.head.type);
++    prod(m, w.head, wnorm(m, b.x, w.out_norm, need_xn ? b.xn : nullptr, w.head.type, H, T, g.eps, s), st.logits, T, s);
++    if (st.hid) cudaMemcpyAsync(st.hid, b.xn, (size_t) T * H * sizeof(float), cudaMemcpyDeviceToDevice, s);
++}
++
+ }  // namespace
+ 
+ namespace {
+@@ -850,6 +947,54 @@ bool forward_window(Model& m, SessionState& st, const int32_t* tokens, int T, in
+     return launch_window(m, st, tokens, T, pos, pos3, err);
+ }
+ 
++bool forward_window_tree(Model& m, SessionState& st, const int32_t* tokens, int T, int64_t pos, const int32_t* pos3,
++                         const kernels::TreeTopology& topo, const uint32_t* anc_mask, std::string& err, bool* was_cold) {
++    if (was_cold) *was_cold = false;
++    if (m.split || topo.n_nodes != T || topo.n_slots > kernels::kTreeGraphSlots) {
++        err = "dense tree window: unsupported split or topology slot count";
++        return false;
++    }
++    WindowScratch& b = m.ws;
++    const cudaStream_t s = st.stream;
++    auto cuda_fail = [&](const char* what, cudaError_t e) {
++        err = std::string(what) + ": " + cudaGetErrorString(e);
++        (void) cudaGetLastError();
++        return false;
++    };
++    if (m.ws_done) cudaStreamWaitEvent(s, m.ws_done, 0);
++    const int32_t bounds[2] = {0, T}, first[2] = {(int32_t) pos, 0};
++    cudaMemcpyAsync(b.bounds, bounds, sizeof bounds, cudaMemcpyHostToDevice, s);
++    cudaMemcpyAsync(b.pos0, first, sizeof first, cudaMemcpyHostToDevice, s);
++    if (tokens) cudaMemcpyAsync(b.tok, tokens, (size_t) T * sizeof(int32_t), cudaMemcpyHostToDevice, s);
++    cudaMemcpyAsync(b.pos, pos3, (size_t) T * 3 * sizeof(int32_t), cudaMemcpyHostToDevice, s);
++    cudaMemcpyAsync(b.tree_topo, &topo, sizeof(kernels::TreeTopology), cudaMemcpyHostToDevice, s);
++    cudaMemcpyAsync(b.tree_mask, anc_mask, (size_t) T * sizeof(uint32_t), cudaMemcpyHostToDevice, s);
++    st.alt_ready = false;
++    const int slot_tier = topo.n_slots <= 1 ? 0 : 1;
++    const int max_slots = slot_tier == 0 ? 1 : kernels::kTreeGraphSlots;
++    cudaGraphExec_t& wg = st.wg_tree[st.gdn != st.gdn_first ? 1 : 0][slot_tier][T];
++    if (wg) {
++        if (const cudaError_t e = cudaGraphLaunch(wg, s); e != cudaSuccess) return cuda_fail("dense tree window graph", e);
++        return cuda_ok("dense tree window", err);
++    }
++    if (was_cold) *was_cold = true;
++    window_body_tree(m, st, T, pos, max_slots);
++    if (!cuda_ok("dense tree window", err)) return false;
++    cudaGraph_t graph = nullptr;
++    if (const cudaError_t e = cudaStreamBeginCapture(s, cudaStreamCaptureModeRelaxed); e != cudaSuccess)
++        return cuda_fail("dense tree window capture", e);
++    window_body_tree(m, st, T, pos, max_slots);
++    const cudaError_t ec = cudaStreamEndCapture(s, &graph);
++    const cudaError_t ei = ec == cudaSuccess ? cudaGraphInstantiate(&wg, graph, 0) : ec;
++    if (ei != cudaSuccess) {
++        if (graph) cudaGraphDestroy(graph);
++        wg = nullptr;
++        return cuda_fail("dense tree window capture", ei);
++    }
++    cudaGraphDestroy(graph);
++    return cuda_ok("dense tree window", err);
++}
++
+ namespace {
+ 
+ // ---- a batch window: the rows of several sessions packed (m.ws.x), the sequence-bound steps per segment
+@@ -1324,6 +1469,10 @@ bool block_draft_batch(Model& m, SessionState* const* sts, const int32_t* anchor
+         draw.q_p = sts[k]->dq_p;
+         kernels::candidate_path(b.blp, kernels::kLogprobStride, bd.top_k, b.bsel + h0 * (size_t) bd.rank, bd.pred, bd.succ, bd.rank,
+                                 sts[k]->win_tok, B - 1, sts[k]->dids, sts[k]->dconf, draw, s);
++        if (S == 1 && sts[0]->dtemp <= 0.0f && sts[0]->dtree && llr_tree_enabled()) {
++            kernels::candidate_tree(b.blp, kernels::kLogprobStride, bd.top_k, b.bsel + h0 * (size_t) bd.rank, bd.pred,
++                                    bd.succ, bd.rank, sts[0]->win_tok, B - 1, kWindow, sts[0]->dtree, s);
++        }
+     }
+     if (m.ws_done) cudaEventRecord(m.ws_done, s);
+     return cuda_ok("block drafter", err);
+diff --git a/src/dense/internal.hpp b/src/dense/internal.hpp
+index 6281206..4b99caf 100644
+--- a/src/dense/internal.hpp
++++ b/src/dense/internal.hpp
+@@ -2,6 +2,7 @@
+ #pragma once
+ 
+ #include "basalt/dense/model.hpp"
++#include "basalt/kernels/gdn_tree_window.hpp"
+ #include "basalt/kernels/window_gemm.hpp"
+ #include "basalt/model/batch_driver.hpp"
+ #include "basalt/prefill/moe_mmq.hpp"
+@@ -82,6 +83,9 @@ struct WindowScratch {
+     float *bq = nullptr, *bk = nullptr, *bv = nullptr, *bqo = nullptr, *bao = nullptr, *dyn = nullptr, *bh = nullptr;
+     float *battn = nullptr, *blp = nullptr, *bsel = nullptr;
+     int32_t* bpos = nullptr;
++    // tree verification: device-resident topology and per-row ancestor masks updated before graph launch
++    kernels::TreeTopology* tree_topo = nullptr;
++    uint32_t* tree_mask = nullptr;
+ };
+ 
+ /// A routed-expert layer's scratch for up to kMoeTile rows at a time.
+@@ -227,6 +231,7 @@ struct SessionState {
+     int32_t* picks = nullptr;                    // device [kWindow]
+     int64_t rope_delta = 0;                      // rope position - cell index for the next text token
+     cudaGraphExec_t wg[2][kWindow + 1] = {};     // the decode window of T rows, captured once per T and state buffer
++    cudaGraphExec_t wg_tree[2][2][kWindow + 1] = {};// tree decode window: [state_buf][slot_tier (0:1-slot 43KB, 1:2-slot 55KB)][T]
+     cudaGraphExec_t mtp_wg[kWindow] = {};        // the drafter chain's step k (one row), captured on its first run
+     // the drafter (null without one): its KV, the last window's normed hidden rows, and the row waiting for the
+     // token after it (cell tail_cell, -1 none)
+@@ -245,6 +250,8 @@ struct SessionState {
+     float* dconf = nullptr;
+     int32_t* dq_ids = nullptr;
+     float* dq_p = nullptr;
++    kernels::DraftTree* dtree = nullptr;          // best-first candidate tree from block drafter selector
++    kernels::TreeCommitPath* tree_path_dev = nullptr;  // device-side accepted path for multi-layer tree commit
+     // how the block drafter picks (temperature 0: its best candidates; above, drawn), set by the request's sampling
+     float dtemp = 0.0f;
+     uint64_t dseed = 0;
+@@ -273,6 +280,13 @@ bool split_chunk(Model& m, SessionState& st, const int32_t* tokens, const float*
+ /// st.logits and the GDN rows for the commit.
+ bool forward_window(Model& m, SessionState& st, const int32_t* tokens, int T, int64_t pos, const int32_t* pos3,
+                     std::string& err);
++/// Runs a DFS-ordered tree decode window of T rows with per-node RoPE `pos3`, GDN Fork-Join topology `topo`, and
++/// attention ancestor masks `anc_mask` [T]. Sets `*was_cold = true` when the graph is newly captured.
++bool forward_window_tree(Model& m, SessionState& st, const int32_t* tokens, int T, int64_t pos, const int32_t* pos3,
++                         const kernels::TreeTopology& topo, const uint32_t* anc_mask, std::string& err,
++                         bool* was_cold = nullptr);
++/// Whether opt-in SM120 tree verification (`BASALT_LLR_TREE=1`) is enabled.
++bool llr_tree_enabled();
+ /// One window of S sessions as one batch: segment k is segs[k].T rows (tokens and pos3 [row][3] packed in segment order, at
+ /// most kBatch rows in all) at cells segs[k].pos.. of its session.  Each session is left as after its own forward_window
+ /// (logits, the GDN rows for its commit, the drafter's rows); runs on the first session's stream.  stage_batch puts the rows'
+@@ -316,6 +330,10 @@ bool prompt_split_read(Stage& stage, Model& main, SessionState& st, const int32_
+ 
+ /// The commit of the last window's first n rows into the recurrent state.
+ void commit_window(Model& m, SessionState& st, int n, cudaStream_t s);
++/// Multi-layer GDN commit strictly along non-contiguous accepted tree path `path` (single CUDA launch on `s`).
++void commit_window_tree(Model& m, SessionState& st, const kernels::TreeCommitPath& path, cudaStream_t s);
++/// In-place KV cache compaction across all attention layers for accepted tree path `path` starting at `pos0`.
++void compact_kv_tree(Model& m, SessionState& st, int64_t pos0, const kernels::TreeCommitPath& path, cudaStream_t s);
+ 
+ /// The block drafter's context from the last window's first n rows (st.dacc) at positions pos.. .
+ bool block_ctx_window(Model& m, SessionState& st, int n, int64_t pos, std::string& err);
+diff --git a/src/dense/model.cpp b/src/dense/model.cpp
+index 4db2335..1882680 100644
+--- a/src/dense/model.cpp
++++ b/src/dense/model.cpp
+@@ -749,7 +749,9 @@ ModelPtr make_model(const Geometry& g, const Weights& w, const Options& o, std::
+         }
+     }
+     b.btab = a.take<BatchTable>(1);
+-    if (!b.bounds) {
++    b.tree_topo = a.take<kernels::TreeTopology>(1);
++    b.tree_mask = a.take<uint32_t>(kWindow);
++    if (!b.bounds || !b.tree_mask) {
+         err = o.arch + ": the decode scratch does not fit its arena";
+         return nullptr;
+     }
+diff --git a/src/dense/session.cpp b/src/dense/session.cpp
+index e3fe144..a4bc577 100644
+--- a/src/dense/session.cpp
++++ b/src/dense/session.cpp
+@@ -13,6 +13,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
+ 
+ namespace basalt::dense {
+@@ -141,8 +142,9 @@ bool init_state(Model& m, SessionState& st, std::string& err) {
+         st.dconf = st.arena.take<float>(kWindow);
+         st.dq_ids = st.arena.take<int32_t>((size_t) kWindow * kDraftQ);
+         st.dq_p = st.arena.take<float>((size_t) kWindow * kDraftQ);
++        st.dtree = st.arena.take<kernels::DraftTree>(1);
+         st.win_tok = st.arena.take<int32_t>(kWindow);
+-        if (!st.win_tok) {
++        if (!st.win_tok || !st.dtree) {
+             err = m.o.arch + ": the block drafter's buffers do not fit the session's arena";
+             return false;
+         }
+@@ -152,7 +154,8 @@ bool init_state(Model& m, SessionState& st, std::string& err) {
+         st.picks = st.arena.take<int32_t>(kWindow);
+     }
+     st.n_keep = st.arena.take<int32_t>(4);
+-    if (!st.n_keep || (ng && !st.gdn) || (!st.kc.empty() && !m.o.kv_int8 && !st.vc.back())) {
++    st.tree_path_dev = st.arena.take<kernels::TreeCommitPath>(1);
++    if (!st.n_keep || !st.tree_path_dev || (ng && !st.gdn) || (!st.kc.empty() && !m.o.kv_int8 && !st.vc.back())) {
+         err = m.o.arch + ": a session's buffers do not fit its arena";
+         return false;
+     }
+@@ -181,6 +184,10 @@ void free_state(SessionState& st) {
+     for (auto& per_buffer : st.wg)
+         for (cudaGraphExec_t& e : per_buffer)
+             if (e) cudaGraphExecDestroy(e);
++    for (auto& per_buffer : st.wg_tree)
++        for (auto& per_tier : per_buffer)
++            for (cudaGraphExec_t& e : per_tier)
++                if (e) cudaGraphExecDestroy(e);
+     if (st.stream) cudaStreamDestroy(st.stream);
+     if (st.side) cudaStreamDestroy(st.side);
+     if (st.fork) cudaEventDestroy(st.fork);
+@@ -219,10 +226,45 @@ public:
+     }
+ 
+     bool copy_drafts() const override { return max_window() > 1; }
++    bool window_cold() const override { return last_cold_; }
++    bool draft_tree_supported() const override { return block_ && !m_.split && max_window() > 1 && llr_tree_enabled(); }
++
++    Result draft_end_tree(kernels::DraftTree& out) override {
++        if (!block_ || !st_.dtree || n_draft_ <= 0) {
++            out = {};
++            return {};
++        }
++        if (cudaMemcpyAsync(&out, st_.dtree, sizeof(kernels::DraftTree), cudaMemcpyDeviceToHost, st_.stream) != cudaSuccess ||
++            cudaStreamSynchronize(st_.stream) != cudaSuccess)
++            return fail(m_.o.arch + ": reading the block drafter tree failed");
++        return {};
++    }
++
++    void set_tree_path(const int32_t* path, int len) override {
++        tree_path_.len = 0;
++        if (!path || len <= 0 || len > kWindow) return;
++        tree_path_.len = len;
++        for (int i = 0; i < len; ++i) tree_path_.nodes[i] = path[i];
++    }
+ 
+     // The block drafter's width for n drafts: its own block, or wider (up to the window) right after a window that kept
+     // most of a block, so a run of accepted drafts can grow past the block; the policy reads each draft's confidence.
+-    int block_width(int n) const { return wide_ ? std::clamp(n + 1, m_.w.dflash.block, kWindow) : m_.w.dflash.block; }
++    int block_width(int n) const {
++        static const bool always_wide = [] {
++            const char* v = std::getenv("BASALT_LLR_TREE_WIDE");
++            return v != nullptr && v[0] != '\0' && v[0] != '0';
++        }();
++        static const int base_tree_width = [] {
++            const char* v = std::getenv("BASALT_LLR_TREE_WIDTH");
++            return v != nullptr ? std::atoi(v) : 8;
++        }();
++        if (llr_tree_enabled()) {
++            if (always_wide) return std::clamp(max_window(), m_.w.dflash.block, kWindow);
++            const int w = wide_ ? std::clamp(n + 1, m_.w.dflash.block, kWindow) : std::clamp(base_tree_width, m_.w.dflash.block, kWindow);
++            return std::min(w, std::max(m_.w.dflash.block, max_window()));
++        }
++        return wide_ ? std::clamp(n + 1, m_.w.dflash.block, kWindow) : m_.w.dflash.block;
++    }
+ 
+     // The drafter's chain after `anchor` (the token at `pos`): step 0 pairs main's last normed row (cell pos - 1) with
+     // the anchor, each later step its own output with the draft before it; all on the stream, read by draft_end.
+@@ -412,15 +454,38 @@ public:
+         if (r.pos + r.n_tokens > m_.o.max_context) return fail(m_.o.arch + ": the window passes the context");
+         if (Result s = settle(r.pos); !s.ok()) return s;
+         const int T = r.n_tokens;
++        const bool is_tree = r.tree_parent != nullptr && r.tree_depth != nullptr && r.tree_mask != nullptr &&
++                             r.tree_fork_slot != nullptr && T > 1 && !m_.split;
+         int32_t pos3[kWindow * 3];
+-        for (int t = 0; t < T; ++t) pos3[t * 3] = pos3[t * 3 + 1] = pos3[t * 3 + 2] = (int32_t) (r.pos + t + st_.rope_delta);
++        if (is_tree) {
++            for (int t = 0; t < T; ++t) {
++                const int32_t rp = (int32_t) (r.pos + r.tree_depth[t] + st_.rope_delta);
++                pos3[t * 3] = pos3[t * 3 + 1] = pos3[t * 3 + 2] = rp;
++            }
++        } else {
++            for (int t = 0; t < T; ++t) pos3[t * 3] = pos3[t * 3 + 1] = pos3[t * 3 + 2] = (int32_t) (r.pos + t + st_.rope_delta);
++        }
+         std::string err;
+         if (!prepare_draw(r, err)) return fail(err);
+         if (drafter_) cudaMemcpyAsync(st_.win_tok, r.tokens, (size_t) T * sizeof(int32_t), cudaMemcpyHostToDevice, st_.stream);
+-        if (!forward_window(m_, st_, r.tokens, T, r.pos, pos3, err)) return fail(err);
++        last_cold_ = false;
++        if (is_tree) {
++            kernels::TreeTopology topo;
++            topo.n_nodes = T;
++            topo.n_slots = r.tree_n_slots;
++            for (int t = 0; t < T; ++t) {
++                topo.parent[t] = r.tree_parent[t];
++                topo.fork_slot[t] = r.tree_fork_slot[t];
++            }
++            if (!forward_window_tree(m_, st_, r.tokens, T, r.pos, pos3, topo, r.tree_mask, err, &last_cold_)) return fail(err);
++        } else {
++            if (!forward_window(m_, st_, r.tokens, T, r.pos, pos3, err)) return fail(err);
++        }
+         draw(T);
+         pend_pos_ = r.pos;
+         pend_T_ = T;
++        last_was_tree_ = is_tree;
++        tree_path_.len = 0;
+         if (r.logits) cudaMemcpyAsync(r.logits, st_.logits + (size_t) (T - 1) * g_.n_vocab, (size_t) g_.n_vocab * 4,
+                                       cudaMemcpyDeviceToHost, st_.stream);
+         cudaMemcpyAsync(h_picks_, st_.picks, (size_t) T * sizeof(int32_t), cudaMemcpyDeviceToHost, st_.stream);
+@@ -647,6 +712,8 @@ public:
+ 
+     Result running_restored(int64_t pos, const uint8_t* head) override {
+         pend_T_ = 0;
++        last_was_tree_ = false;
++        tree_path_.len = 0;
+         int64_t h[4];
+         std::memcpy(h, head, sizeof h);
+         const int64_t W = block_ ? std::min<int64_t>(m_.w.dflash.window, st_.dctx_cap) : 0;
+@@ -769,6 +836,8 @@ public:
+             if (!ok) return fail(m_.o.arch + ": a parked conversation has other caches");
+         }
+         pend_T_ = 0;
++        last_was_tree_ = false;
++        tree_path_.len = 0;
+         return {};
+     }
+ 
+@@ -848,6 +917,8 @@ private:
+     Result settle(int64_t pos, bool defer = false) {
+         if (pos == 0) {   // a new conversation: the running state starts empty
+             pend_T_ = 0;
++            last_was_tree_ = false;
++            tree_path_.len = 0;
+             st_.rope_delta = 0;
+             st_.tail_cell = -1;
+             st_.tail_pos3[0] = st_.tail_pos3[1] = st_.tail_pos3[2] = 0;
+@@ -874,9 +945,19 @@ private:
+         pend_T_ = std::max(pend_T_, 0);
+         const int T = pend_T_;
+         pend_T_ = 0;
++        const bool was_tree = last_was_tree_;
++        const kernels::TreeCommitPath tpath = tree_path_;
++        last_was_tree_ = false;
++        tree_path_.len = 0;
+         if (n < 0 || n > T) return fail(m_.o.arch + ": position " + std::to_string((long long) pos) + " is not reachable from the last window");
++        bool non_contig = false;
++        if (was_tree && tpath.len == (int) n && n > 1) {
++            for (int i = 0; i < (int) n; ++i) {
++                if (tpath.nodes[i] != i) { non_contig = true; break; }
++            }
++        }
+         wide_ = n >= std::max(2, m_.w.dflash.block - 2);
+-        const bool swap = st_.alt_ready && T == 1 && n == 1;
++        const bool swap = !was_tree && st_.alt_ready && T == 1 && n == 1;
+         st_.alt_ready = false;
+         // the window left its state after the row: nothing to commit (on both cards of a split, which ran it alike)
+         if (swap) std::swap(st_.gdn, st_.gdn_alt);
+@@ -887,7 +968,8 @@ private:
+                 if (m.n_gdn == 0) return;
+                 cudaEventRecord(s.fork, s.stream);
+                 cudaStreamWaitEvent(s.side, s.fork, 0);
+-                commit_window(m, s, (int) n, s.side);
++                if (non_contig) commit_window_tree(m, s, tpath, s.side);
++                else commit_window(m, s, (int) n, s.side);
+                 cudaEventRecord(s.join, s.side);
+                 commit_pending_ = true;
+             };
+@@ -896,9 +978,11 @@ private:
+                 const core::OnDevice on(m_.split_dev);
+                 commit(*m_.split_model, *st_.peer);
+             }
++            if (non_contig) compact_kv_tree(m_, st_, pend_pos_, tpath, st_.stream);
+             if (!defer) join_commit();
+         }
+         if (block_ && n > 0) {   // the kept rows become the block drafter's context
++            if (non_contig) kernels::compact_rows_f32(st_.dacc, g_.n_embd, tpath, st_.stream);
+             std::string err;
+             if (!block_ctx_window(m_, st_, (int) n, pend_pos_, err)) return fail(err);
+         }
+@@ -1014,6 +1098,9 @@ private:
+     bool wide_ = false;            // the last settled window kept most of a block (block - 2 rows or more)
+     int64_t pend_pos_ = 0;
+     int pend_T_ = 0;
++    bool last_was_tree_ = false;
++    bool last_cold_ = false;
++    kernels::TreeCommitPath tree_path_{};
+     kernels::SamplerParams sampling_{};
+     bool bias_on_ = false;
+     int history_len_ = 0;
+diff --git a/src/kernels/cuda/dense_ops.cu b/src/kernels/cuda/dense_ops.cu
+index 73ae281..99a8bf4 100644
+--- a/src/kernels/cuda/dense_ops.cu
++++ b/src/kernels/cuda/dense_ops.cu
+@@ -684,6 +684,150 @@ __global__ void candidate_path_kernel(const float* __restrict__ lp_rows, int str
+     }
+ }
+ 
++__global__ void candidate_tree_kernel(const float* __restrict__ lp_rows, int stride, int top, const float* __restrict__ h,
++                                      const uint16_t* __restrict__ pred, const uint16_t* __restrict__ succ, int rank,
++                                      const int32_t* __restrict__ anchor, int n_pos, int max_nodes,
++                                      DraftTree* __restrict__ out_tree) {
++    constexpr int kMaxFrontier = kDraftTreeMax * 4;
++    extern __shared__ float ph[];   // [rank]
++    __shared__ float score[64];
++    __shared__ int32_t f_par[kMaxFrontier];
++    __shared__ int32_t f_dep[kMaxFrontier];
++    __shared__ int32_t f_tok[kMaxFrontier];
++    __shared__ float f_cond[kMaxFrontier];
++    __shared__ float f_reach[kMaxFrontier];
++    __shared__ uint8_t f_used[kMaxFrontier];
++    __shared__ uint8_t f_main[kMaxFrontier];
++    __shared__ int32_t f_len;
++    __shared__ int32_t cur_parent;
++    __shared__ int32_t cur_depth;
++    __shared__ int32_t cur_tok;
++    __shared__ float cur_reach;
++    __shared__ uint8_t cur_main;
++    __shared__ int32_t stop_flag;
++    __shared__ DraftTree tr;
++
++    const int r = threadIdx.x, lane = r & 31, warp = r >> 5, warps = blockDim.x >> 5;
++    if (r == 0) {
++        tr.n_nodes = 1;
++        tr.token[0] = *anchor;
++        tr.parent[0] = -1;
++        tr.depth[0] = 0;
++        tr.cond_p[0] = 1.0f;
++        tr.reach[0] = 1.0f;
++        tr.on_main[0] = 1;
++        f_len = 0;
++        cur_parent = 0;
++        cur_depth = 0;
++        cur_tok = tr.token[0];
++        cur_reach = 1.0f;
++        cur_main = 1;
++        stop_flag = (max_nodes <= 1 || n_pos <= 0) ? 1 : 0;
++    }
++    __syncthreads();
++
++    for (int step = 0; step < max_nodes; ++step) {
++        if (stop_flag) break;
++        const int p = cur_depth;
++        if (p < n_pos && cur_tok >= 0) {
++            const float* row = lp_rows + (size_t) p * stride;
++            ph[r] = __uint_as_float((uint32_t) pred[(size_t) cur_tok * rank + r] << 16) * h[(size_t) p * rank + r];
++            __syncthreads();
++            for (int k = warp; k < top; k += warps) {
++                const int32_t cand = __float_as_int(row[2 + 2 * k]);
++                float v = 0.0f;
++                if (cand >= 0)
++                    for (int i = lane; i < rank; i += 32)
++                        v += ph[i] * __uint_as_float((uint32_t) succ[(size_t) cand * rank + i] << 16);
++#pragma unroll
++                for (int o = 16; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
++                if (lane == 0) score[k] = cand >= 0 ? row[3 + 2 * k] + v : -INFINITY;
++            }
++            __syncthreads();
++            if (r == 0) {
++                float best_s = -INFINITY;
++                for (int k = 0; k < top; ++k) {
++                    const int32_t ck = __float_as_int(row[2 + 2 * k]);
++                    if (ck >= 0 && !isnan(score[k]) && score[k] > best_s) best_s = score[k];
++                }
++                if (isfinite(best_s)) {
++                    float z = 0.0f;
++                    for (int k = 0; k < top; ++k)
++                        if (score[k] > -INFINITY && !isnan(score[k])) z += expf(score[k] - best_s);
++                    if (z > 0.0f) {
++                        int picked[4] = {-1, -1, -1, -1};
++                        const int max_branch = cur_main ? 4 : 1;
++                        for (int b = 0; b < max_branch && f_len < kMaxFrontier; ++b) {
++                            int bk = -1;
++                            float bs = -INFINITY;
++                            for (int k = 0; k < top; ++k) {
++                                const int32_t ck = __float_as_int(row[2 + 2 * k]);
++                                if (ck < 0 || isnan(score[k]) || score[k] == -INFINITY) continue;
++                                bool dup = false;
++                                for (int j = 0; j < b; ++j)
++                                    if (picked[j] == k || (picked[j] >= 0 && __float_as_int(row[2 + 2 * picked[j]]) == ck)) dup = true;
++                                if (dup) continue;
++                                if (bk < 0 || score[k] > bs) { bk = k; bs = score[k]; }
++                            }
++                            if (bk < 0) break;
++                            picked[b] = bk;
++                            const float prob = expf(score[bk] - best_s) / z;
++                            const uint8_t is_main = (cur_main && b == 0) ? 1 : 0;
++                            if (!is_main && prob < 0.002f) break;
++                            const int fi = f_len++;
++                            f_par[fi] = cur_parent;
++                            f_dep[fi] = p + 1;
++                            f_tok[fi] = __float_as_int(row[2 + 2 * bk]);
++                            f_cond[fi] = prob;
++                            f_reach[fi] = cur_reach * prob;
++                            f_used[fi] = 0;
++                            f_main[fi] = is_main;
++                        }
++                    }
++                }
++            }
++            __syncthreads();
++        }
++        if (r == 0) {
++            if (tr.n_nodes >= max_nodes) {
++                stop_flag = 1;
++            } else {
++                int bi = -1;
++                float br = -1.0f;
++                for (int i = 0; i < f_len; ++i) {
++                    if (f_used[i]) continue;
++                    const float ri = f_reach[i];
++                    if (bi < 0 || ri > br + 1e-7f ||
++                        (fabsf(ri - br) <= 1e-7f && (f_main[i] > f_main[bi] || (f_main[i] == f_main[bi] && f_dep[i] < f_dep[bi])))) {
++                        bi = i;
++                        br = ri;
++                    }
++                }
++                if (bi < 0) {
++                    stop_flag = 1;
++                } else {
++                    f_used[bi] = 1;
++                    const int idx = tr.n_nodes++;
++                    tr.token[idx] = f_tok[bi];
++                    tr.parent[idx] = f_par[bi];
++                    tr.depth[idx] = f_dep[bi];
++                    tr.cond_p[idx] = f_cond[bi];
++                    tr.reach[idx] = f_reach[bi];
++                    tr.on_main[idx] = f_main[bi];
++                    cur_parent = idx;
++                    cur_depth = f_dep[bi];
++                    cur_tok = f_tok[bi];
++                    cur_reach = f_reach[bi];
++                    cur_main = f_main[bi];
++                    if (tr.n_nodes >= max_nodes) stop_flag = 1;
++                }
++            }
++        }
++        __syncthreads();
++    }
++    if (r == 0) *out_tree = tr;
++}
++
+ __global__ void attn_gate_kernel(const float* __restrict__ attn, const float* __restrict__ q_full, float* __restrict__ out,
+                                  int64_t n, int n_head) {
+     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+@@ -965,6 +1109,19 @@ void candidate_path(const float* lp_rows, int stride, int top, const float* h, c
+     check("candidate_path");
+ }
+ 
++void candidate_tree(const float* lp_rows, int stride, int top, const float* h, const uint16_t* pred, const uint16_t* succ,
++                    int rank, const int32_t* anchor, int n_pos, int max_nodes, DraftTree* out_tree, void* stream) {
++    if (!out_tree || n_pos <= 0 || max_nodes <= 0) return;
++    if (max_nodes > kDraftTreeMax) max_nodes = kDraftTreeMax;
++    if (top <= 0 || top > 64 || rank <= 0 || rank % 32 || rank > 1024) {
++        basalt::log::error("basalt", "candidate_tree: %d candidates of rank %d", top, rank);
++        std::exit(1);
++    }
++    candidate_tree_kernel<<<1, rank, (size_t) rank * sizeof(float), (cudaStream_t) stream>>>(
++        lp_rows, stride, top, h, pred, succ, rank, anchor, n_pos, max_nodes, out_tree);
++    check("candidate_tree");
++}
++
+ void attn_gate(const float* attn, const float* q_full, float* out, int64_t T, int n_head, void* stream) {
+     const int64_t n = T * n_head * HD;
+     if (n <= 0) return;
+diff --git a/src/kernels/cuda/gqa_attn.cu b/src/kernels/cuda/gqa_attn.cu
+index 2c80ae0..715b7fb 100644
+--- a/src/kernels/cuda/gqa_attn.cu
++++ b/src/kernels/cuda/gqa_attn.cu
+@@ -44,9 +44,16 @@ __device__ __forceinline__ float warp_sum(float v) {
+ struct Range {
+     int64_t pos0 = 0, hi = 0, window = 0, cap = 0, min_pos = 0;
+     int causal = 1, base = 0, block = 0;
+-    const int32_t* pos_dev = nullptr;   // pos0 read from the device (a captured window)
++    const int32_t* pos_dev = nullptr;          // pos0 read from the device (a captured window)
++    const uint32_t* tree_mask_dev = nullptr;   // optional [T] ancestor bitmask for tree verification
+ };
+ __device__ __forceinline__ int64_t row_pos0(const Range& r) { return r.pos_dev ? (int64_t) *r.pos_dev : r.pos0; }
++__device__ __forceinline__ bool cell_visible(int64_t pos, int64_t lo, int64_t hi, int64_t own, uint32_t tmask, bool has_tree) {
++    if (pos < lo || pos >= hi) return false;
++    if (!has_tree || pos < own) return true;
++    const int dt = (int) (pos - own);
++    return dt < 32 && ((tmask >> dt) & 1u) != 0u;
++}
+ // A split cache (KvFar): true when cell c lives in the far buffers, `c` then its row there
+ __device__ __forceinline__ bool kv_far(const KvFar& f, int64_t& c) {
+     if (c < f.at) return false;
+@@ -182,6 +189,7 @@ __global__ void __launch_bounds__(128, HD == 128 ? 3 : 1)
+     static_assert(R * PL <= CHUNK * LD, "decode attention: the probabilities fit the K tile");
+     __shared__ float rm[R], rl[R], ra[R];
+     __shared__ int64_t rlo[R], rhi[R];
++    __shared__ uint32_t rmask[R];
+     pdl_launch_dependents();
+     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, g = lane >> 2, c = lane & 3;
+     const int kvh = blockIdx.y, gx = gridDim.x, G = n_head / n_kv;
+@@ -315,6 +323,7 @@ __global__ void __launch_bounds__(128, HD == 128 ? 3 : 1)
+         const int m = m0 + tid;
+         rlo[tid] = m < M ? row_lo(r, m / G) : 0;
+         rhi[tid] = m < M ? row_hi(r, m / G) : 0;
++        rmask[tid] = (m < M && r.tree_mask_dev) ? r.tree_mask_dev[m / G] : 0xffffffffu;
+         rm[tid] = kNeg;
+         rl[tid] = 0.0f;
+     }
+@@ -379,14 +388,15 @@ __global__ void __launch_bounds__(128, HD == 128 ? 3 : 1)
+                 }
+                 // rows ia (s[..][0..1]) and ib (s[..][2..3]), cell nc 8 + 2 c + e; a row's cells are its quad's
+                 const int ia = 16 * j + g, ib = ia + 8;
++                const bool has_tree = r.tree_mask_dev != nullptr;
+                 float mxa = kNeg, mxb = kNeg;
+ #pragma unroll
+                 for (int nc = 0; nc < CHUNK / 8; ++nc)
+ #pragma unroll
+                     for (int e = 0; e < 2; ++e) {
+                         const int64_t pos = c0 + nc * 8 + 2 * c + e;
+-                        s[nc][e] = pos >= rlo[ia] && pos < rhi[ia] ? s[nc][e] : -INFINITY;
+-                        s[nc][2 + e] = pos >= rlo[ib] && pos < rhi[ib] ? s[nc][2 + e] : -INFINITY;
++                        s[nc][e] = cell_visible(pos, rlo[ia], rhi[ia], own, rmask[ia], has_tree) ? s[nc][e] : -INFINITY;
++                        s[nc][2 + e] = cell_visible(pos, rlo[ib], rhi[ib], own, rmask[ib], has_tree) ? s[nc][2 + e] : -INFINITY;
+                         mxa = fmaxf(mxa, s[nc][e]);
+                         mxb = fmaxf(mxb, s[nc][2 + e]);
+                     }
+@@ -467,12 +477,13 @@ __global__ void __launch_bounds__(128, HD == 128 ? 3 : 1)
+             // each row: the chunk's max over its cells, p = exp2(s - max') there (0 elsewhere), the running {max, sum}
+             for (int i = warp; i < R; i += 4) {
+                 if (c0 >= tile_hi[i / 16]) continue;
++                const bool has_tree = r.tree_mask_dev != nullptr;
+                 float pv[CHUNK / 32], mx = kNeg;
+ #pragma unroll
+                 for (int u = 0; u < CHUNK / 32; ++u) {
+                     const int cc = lane + 32 * u;
+                     const int64_t pos = c0 + cc;
+-                    pv[u] = pos >= rlo[i] && pos < rhi[i] ? ss[i][cc] : -INFINITY;
++                    pv[u] = cell_visible(pos, rlo[i], rhi[i], own, rmask[i], has_tree) ? ss[i][cc] : -INFINITY;
+                     mx = fmaxf(mx, pv[u]);
+                 }
+ #pragma unroll
+@@ -1255,8 +1266,152 @@ __global__ void __launch_bounds__(256) kv4_to_int8_kernel(KvInt8 f4, KvInt8 o, i
+     }
+ }
+ 
++struct KvCompactPath {
++    int32_t nodes[16] = {};
++    int32_t len = 0;
++};
++
++__global__ void gqa_compact_kv_path_kernel(uint16_t* kc, uint16_t* vc, int n_kv, int head_dim, int64_t pos0,
++                                           KvCompactPath path, KvInt8 q8, KvFar far_kv) {
++    for (int i = 0; i < path.len; ++i) {
++        const int rel = path.nodes[i];
++        if (rel != i) {
++            int64_t sc = pos0 + rel;
++            int64_t dc = pos0 + i;
++            const bool sf = kv_far(far_kv, sc);
++            const bool df = kv_far(far_kv, dc);
++            if (q8.k != nullptr) {
++                const KvInt8 sq = sf ? far_kv.q8 : q8;
++                const KvInt8 dq = df ? far_kv.q8 : q8;
++                const size_t vals = (size_t) n_kv * head_dim;
++                const size_t cbytes = q8.fp4 ? vals / 2 : vals;
++                const size_t sbytes = q8.fp4 ? vals / 16 : vals / 64 * 2;
++                const uint8_t* sk = reinterpret_cast<const uint8_t*>(sq.k) + (size_t) sc * cbytes;
++                const uint8_t* sv = reinterpret_cast<const uint8_t*>(sq.v) + (size_t) sc * cbytes;
++                uint8_t* dk = reinterpret_cast<uint8_t*>(dq.k) + (size_t) dc * cbytes;
++                uint8_t* dv = reinterpret_cast<uint8_t*>(dq.v) + (size_t) dc * cbytes;
++                for (size_t b = threadIdx.x; b < cbytes; b += blockDim.x) {
++                    dk[b] = sk[b];
++                    dv[b] = sv[b];
++                }
++                const uint8_t* sks = reinterpret_cast<const uint8_t*>(sq.ks) + (size_t) sc * sbytes;
++                const uint8_t* svs = reinterpret_cast<const uint8_t*>(sq.vs) + (size_t) sc * sbytes;
++                uint8_t* dks = reinterpret_cast<uint8_t*>(dq.ks) + (size_t) dc * sbytes;
++                uint8_t* dvs = reinterpret_cast<uint8_t*>(dq.vs) + (size_t) dc * sbytes;
++                for (size_t b = threadIdx.x; b < sbytes; b += blockDim.x) {
++                    dks[b] = sks[b];
++                    dvs[b] = svs[b];
++                }
++            } else {
++                const size_t row = (size_t) n_kv * head_dim;
++                const uint16_t* sk = (sf ? far_kv.k : kc) + (size_t) sc * row;
++                const uint16_t* sv = (sf ? far_kv.v : vc) + (size_t) sc * row;
++                uint16_t* dk = (df ? far_kv.k : kc) + (size_t) dc * row;
++                uint16_t* dv = (df ? far_kv.v : vc) + (size_t) dc * row;
++                for (size_t j = threadIdx.x; j < row; j += blockDim.x) {
++                    dk[j] = sk[j];
++                    dv[j] = sv[j];
++                }
++            }
++        }
++        __syncthreads();
++    }
++}
++
+ }  // namespace
+ 
++void gqa_compact_kv_path(uint16_t* k_cache, uint16_t* v_cache, int n_kv, int head_dim, int64_t pos0,
++                         const int32_t* path_nodes, int keep, void* stream, KvInt8 q8, KvFar far_kv) {
++    if (keep <= 1 || !path_nodes || n_kv <= 0 || head_dim <= 0) return;
++    if (keep > 16) {
++        basalt::log::error("basalt", "gqa_compact_kv_path: keep=%d exceeds 16", keep);
++        std::exit(1);
++    }
++    bool need = false;
++    KvCompactPath p;
++    p.len = keep;
++    for (int i = 0; i < keep; ++i) {
++        p.nodes[i] = path_nodes[i];
++        if (path_nodes[i] != i) need = true;
++    }
++    if (!need) return;
++    gqa_compact_kv_path_kernel<<<1, 256, 0, (cudaStream_t) stream>>>(k_cache, v_cache, n_kv, head_dim, pos0, p, q8, far_kv);
++    check("gqa_compact_kv_path");
++}
++
++__global__ void gqa_compact_kv_layers_kernel(KvCompactLayers layers, int n_kv, int head_dim, int64_t pos0,
++                                             KvCompactPath path) {
++    const int l = (int) blockIdx.x;
++    if (l >= layers.n_layers) return;
++    uint16_t* kc = layers.kc[l];
++    uint16_t* vc = layers.vc[l];
++    const KvInt8 q8 = layers.q8[l];
++    const KvFar far_kv = layers.far_kv[l];
++    for (int i = 0; i < path.len; ++i) {
++        const int rel = path.nodes[i];
++        if (rel != i) {
++            int64_t sc = pos0 + rel;
++            int64_t dc = pos0 + i;
++            const bool sf = kv_far(far_kv, sc);
++            const bool df = kv_far(far_kv, dc);
++            if (q8.k != nullptr) {
++                const KvInt8 sq = sf ? far_kv.q8 : q8;
++                const KvInt8 dq = df ? far_kv.q8 : q8;
++                const size_t vals = (size_t) n_kv * head_dim;
++                const size_t cbytes = q8.fp4 ? vals / 2 : vals;
++                const size_t sbytes = q8.fp4 ? vals / 16 : vals / 64 * 2;
++                const uint8_t* sk = reinterpret_cast<const uint8_t*>(sq.k) + (size_t) sc * cbytes;
++                const uint8_t* sv = reinterpret_cast<const uint8_t*>(sq.v) + (size_t) sc * cbytes;
++                uint8_t* dk = reinterpret_cast<uint8_t*>(dq.k) + (size_t) dc * cbytes;
++                uint8_t* dv = reinterpret_cast<uint8_t*>(dq.v) + (size_t) dc * cbytes;
++                for (size_t b = threadIdx.x; b < cbytes; b += blockDim.x) {
++                    dk[b] = sk[b];
++                    dv[b] = sv[b];
++                }
++                const uint8_t* sks = reinterpret_cast<const uint8_t*>(sq.ks) + (size_t) sc * sbytes;
++                const uint8_t* svs = reinterpret_cast<const uint8_t*>(sq.vs) + (size_t) sc * sbytes;
++                uint8_t* dks = reinterpret_cast<uint8_t*>(dq.ks) + (size_t) dc * sbytes;
++                uint8_t* dvs = reinterpret_cast<uint8_t*>(dq.vs) + (size_t) dc * sbytes;
++                for (size_t b = threadIdx.x; b < sbytes; b += blockDim.x) {
++                    dks[b] = sks[b];
++                    dvs[b] = svs[b];
++                }
++            } else {
++                const size_t row = (size_t) n_kv * head_dim;
++                const uint16_t* sk = (sf ? far_kv.k : kc) + (size_t) sc * row;
++                const uint16_t* sv = (sf ? far_kv.v : vc) + (size_t) sc * row;
++                uint16_t* dk = (df ? far_kv.k : kc) + (size_t) dc * row;
++                uint16_t* dv = (df ? far_kv.v : vc) + (size_t) dc * row;
++                for (size_t j = threadIdx.x; j < row; j += blockDim.x) {
++                    dk[j] = sk[j];
++                    dv[j] = sv[j];
++                }
++            }
++        }
++        __syncthreads();
++    }
++}
++
++void gqa_compact_kv_path_layers(const KvCompactLayers& layers, int n_kv, int head_dim, int64_t pos0,
++                                const int32_t* path_nodes, int keep, void* stream) {
++    if (layers.n_layers <= 0 || keep <= 1 || !path_nodes || n_kv <= 0 || head_dim <= 0) return;
++    if (keep > 16 || layers.n_layers > kMaxCompactLayers) {
++        basalt::log::error("basalt", "gqa_compact_kv_path_layers: invalid keep=%d n_layers=%d", keep, layers.n_layers);
++        std::exit(1);
++    }
++    bool need = false;
++    KvCompactPath p;
++    p.len = keep;
++    for (int i = 0; i < keep; ++i) {
++        p.nodes[i] = path_nodes[i];
++        if (path_nodes[i] != i) need = true;
++    }
++    if (!need) return;
++    gqa_compact_kv_layers_kernel<<<(unsigned) layers.n_layers, 256, 0, (cudaStream_t) stream>>>(
++        layers, n_kv, head_dim, pos0, p);
++    check("gqa_compact_kv_path_layers");
++}
++
+ void kv4_to_int8(const KvInt8& f4, const KvInt8& out, int64_t cells, int n_kv, void* stream) {
+     const int64_t groups = cells * n_kv * (HD / 16);
+     if (groups <= 0) return;
+@@ -1271,7 +1426,8 @@ size_t gqa_decode_scratch_floats(int64_t max_cells, int T, int n_head, int head_
+ 
+ void gqa_decode_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_cache, int n_head, int n_kv,
+                      int64_t pos0, int T, float* scratch, int64_t max_cells, float* out, void* stream,
+-                     const int32_t* pos_dev, KvInt8 q8, const float* gate_q, uint16_t* gated16, KvFar far_kv) {
++                     const int32_t* pos_dev, KvInt8 q8, const float* gate_q, uint16_t* gated16, KvFar far_kv,
++                     const uint32_t* tree_mask_dev) {
+     if (T < 1 || T > kGqaMaxWindow || n_kv < 1 || n_head % n_kv || n_head / n_kv > GMAX || pos0 + T > max_cells) {
+         basalt::log::error("basalt", "gqa_decode_attn: invalid arguments");
+         std::exit(1);
+@@ -1280,6 +1436,7 @@ void gqa_decode_attn(const float* q, const uint16_t* k_cache, const uint16_t* v_
+     r.pos0 = pos0;
+     r.cap = max_cells;
+     r.pos_dev = pos_dev;
++    r.tree_mask_dev = tree_mask_dev;
+     const int n_chunks = (int) ((max_cells + CHUNK - 1) / CHUNK);
+     launch_window<256>(q, k_cache, v_cache, n_head, n_kv, r, T, scratch, n_chunks, out, (cudaStream_t) stream, q8, gate_q, gated16,
+                        far_kv);
+diff --git a/src/program/serve/session_engine.cpp b/src/program/serve/session_engine.cpp
+index cfcab75..6359e47 100644
+--- a/src/program/serve/session_engine.cpp
++++ b/src/program/serve/session_engine.cpp
+@@ -14,6 +14,7 @@
+ #include "basalt/program/probe_rates.hpp"
+ #include "basalt/protocol.hpp"
+ #include "basalt/spec/draft_policy.hpp"
++#include "basalt/spec/llr_tree_planner.hpp"
+ #include "basalt/vision/ffmpeg_api.hpp"
+ #include "basalt/vision/video.hpp"
+ 
+@@ -643,6 +644,7 @@ public:
+     /// Prompt lookup (--suffix-draft) for a model whose sessions take copied drafts: the solo request's history.
+     bool lookup_on() const { return o.suffix_draft > 0 && sessions_[0]->copy_drafts(); }
+     std::optional<basalt::spec::SuffixDrafter> sfx;
++    basalt::spec::LlrTreePlanner tree_planner;
+     /// --draft-log FILE, opened once.
+     FILE* draft_log() {
+         static FILE* const f = std::fopen(basalt::core::diagnostics().draft_log.c_str(), "a");
+@@ -689,11 +691,24 @@ public:
+         draws_ = 0;
+         n_draft_ = 0;
+         hybrid_drafts_ = false;
++        tree_enabled_ = rt_.session().draft_tree_supported() && (!in_slot || solo_req);
++        tree_active_ = false;
++        dtree_valid_ = false;
++        dtree_ = {};
++        tree_plan_ = {};
++        tree_path_.clear();
++        last_keep_ = 1;
+         drafts_.assign((size_t) max_window(), 0);
+         conf_.assign((size_t) max_window(), 0.0f);
+         sbuf_.assign((size_t) max_window(), 0);
+         if (rt_.sfx && (!in_slot || solo_req))
+             rt_.sfx->sync(ids32.data(), ids32.size());
++        if (tree_enabled_)
++            rt_.tree_planner.sync_prompt(ids32.data(), ids32.size());
++    }
++    bool can_use_tree() const {
++        return tree_enabled_ && !first_window && ppl == nullptr && req_sp.greedy && hist_n == 0 &&
++               req_logprobs < 0 && (gguard == nullptr || !gguard->on());
+     }
+     void decode_stats_begin() {
+         // the request begins: start the expert accounting over, then take the baseline (now all zeroes)
+@@ -708,6 +723,14 @@ public:
+     int max_window() const { return rt_.session().max_window(); }
+     int max_verify_window() const { return std::max({1, rt_.session().max_window(), rt_.session().max_verify_window()}); }
+     int draft_window() {
++        if (can_use_tree() && (dtree_valid_ || rt_.sfx)) {
++            const int most = (int) std::max<int64_t>(1, std::min<int64_t>(max_window(), most_rows()));
++            tree_plan_ = rt_.tree_planner.build(x, dtree_valid_ ? dtree_ : basalt::kernels::DraftTree{},
++                                                rt_.sfx ? &*rt_.sfx : nullptr, *rt_.policy, most);
++            tree_active_ = tree_plan_.T > 1;
++            if (tree_active_) return tree_plan_.T;
++        }
++        tree_active_ = false;
+         const int T = rt_.policy->window(conf_.data(), n_draft_);
+         return (int) std::max<int64_t>(1, std::min<int64_t>(T, most_rows()));
+     }
+@@ -720,6 +743,7 @@ public:
+     // a lookup proposal takes the window when its first token is the drafter's (or the drafter has none) and the policy
+     // expects more tokens per ms from it
+     void lookup_window(int& T, bool& from_sfx, int& sfx_match) {
++        if (tree_active_) return;
+         if (!rt_.sfx || first_window || ppl != nullptr) return;
+         const int most = (int) std::min<int64_t>(max_window(), most_rows());
+         if (most < 2) return;
+@@ -734,6 +758,11 @@ public:
+         }
+     }
+     void fill_drafts(int T, bool from_sfx) {
++        if (tree_active_) {
++            for (int i = 0; i < T; ++i) window[(size_t) i] = tree_plan_.tokens[i];
++            own_drafts_ = false;
++            return;
++        }
+         for (int i = 1; i < T; ++i) window[(size_t) i] = from_sfx ? sbuf_[(size_t) i - 1] : drafts_[(size_t) i - 1];
+         own_drafts_ = !from_sfx && !hybrid_drafts_;
+     }
+@@ -768,6 +797,13 @@ public:
+         d.sampling = &req_sp;
+         d.history = hist_n > 0 ? history_.data() + (tail_only ? (size_t) e0 * hist_n : 0) : nullptr;
+         d.history_len = hist_n;
++        if (tree_active_ && tree_plan_.has_branches && e0 == 0) {
++            d.tree_parent = tree_plan_.parent;
++            d.tree_depth = tree_plan_.depth;
++            d.tree_mask = tree_plan_.anc_mask;
++            d.tree_fork_slot = tree_plan_.fork_slot;
++            d.tree_n_slots = tree_plan_.n_slots;
++        }
+         req_sp.counter = draws_;
+         const basalt::model::Result r = rt_.session().decode_window(d);
+         refused_ = r.status == basalt::model::Status::Refused;
+@@ -781,6 +817,37 @@ public:
+     const char* window_error() const { return error_.c_str(); }
+     void relax_note_forced(int) {}
+     int accept_drafts(int T) {
++        if (tree_active_) {
++            tree_path_.clear();
++            tree_path_.push_back(0);
++            int32_t tmp_win[basalt::kernels::kTreeMaxT];
++            int32_t tmp_out[basalt::kernels::kTreeMaxT];
++            tmp_win[0] = window[0];
++            tmp_out[0] = outv[0];
++            int cur = 0;
++            while (true) {
++                const int32_t want = outv[(size_t) cur];
++                int next = -1;
++                for (int c = cur + 1; c < T; ++c) {
++                    if (tree_plan_.parent[c] == cur && window[(size_t) c] == want) {
++                        next = c;
++                        break;
++                    }
++                }
++                if (next < 0) break;
++                cur = next;
++                const int k = (int) tree_path_.size();
++                tree_path_.push_back(cur);
++                tmp_win[k] = window[(size_t) cur];
++                tmp_out[k] = outv[(size_t) cur];
++            }
++            const int a = (int) tree_path_.size() - 1;
++            for (int i = 0; i <= a; ++i) {
++                window[(size_t) i] = tmp_win[i];
++                outv[(size_t) i] = tmp_out[i];
++            }
++            return a;
++        }
+         int a = 0;
+         while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;
+         return a;
+@@ -806,6 +873,10 @@ public:
+     // each row's pick is the draw of its own index, whatever the width of the window
+     bool commit(int keep, std::string& e, int phase) {
+         if (phase != 2) return true;
++        last_keep_ = keep;
++        if (tree_active_ && tree_plan_.has_branches) {
++            rt_.session().set_tree_path(tree_path_.data(), keep);
++        }
+         draws_ += (uint64_t) keep;
+         basalt::model::ModelSession* s = &rt_.session();
+         const basalt::model::Result r = s->decode_kept(&s, &keep, 1);
+@@ -814,6 +885,7 @@ public:
+     }
+     void on_token(int32_t tok) {
+         if (rt_.sfx) rt_.sfx->append(tok);
++        if (tree_enabled_) rt_.tree_planner.observe_token(tok);
+     }
+     void count_round() {}
+     // The next window's drafts start before this window's tokens go out, which run in their shadow.
+@@ -821,6 +893,7 @@ public:
+     bool draft_next(int T, int a, int e0, int, bool, bool, bool will_draft, After& after_launch) {
+         n_draft_ = 0;
+         hybrid_drafts_ = false;
++        dtree_valid_ = false;
+         if (!will_draft || max_window() < 2) return true;
+         // Skip launching the GPU drafter when prompt lookup already has a long high-confidence exact match at the new tail.
+         if (rt_.sfx && ppl == nullptr && a >= e0) {
+@@ -846,9 +919,14 @@ public:
+             runtime_.err = r.message;
+             return false;
+         }
++        if (tree_enabled_) {
++            if (basalt::model::Result tr = rt_.session().draft_end_tree(dtree_); tr.ok() && dtree_.n_nodes > 1) {
++                dtree_valid_ = true;
++            }
++        }
+         // Hybrid drafter -> suffix continuation: when confident drafts re-enter verbatim prompt text after an edit,
+         // extend the window up to max_window() - 1 using the suffix index.
+-        if (rt_.sfx && ppl == nullptr && n_draft_ >= 4 && n_draft_ < max_window() - 1) {
++        if (!tree_enabled_ && rt_.sfx && ppl == nullptr && n_draft_ >= 4 && n_draft_ < max_window() - 1) {
+             double joint = 1.0;
+             for (int i = 0; i < n_draft_; ++i) joint *= (double) conf_[(size_t) i];
+             if (joint >= 0.60) {
+@@ -875,7 +953,25 @@ public:
+     }
+     void observe_policy(bool from_sfx, int T, int a, int sfx_match, Clock::time_point round0) {
+         if (ppl != nullptr) return;   // a quality gate's windows are forced, not drafted
+-        const double ms = rt_.session().window_cold() ? 0.0 : std::chrono::duration<double, std::milli>(Clock::now() - round0).count();
++        const bool cold = rt_.session().window_cold();
++        const double ms = cold ? 0.0 : std::chrono::duration<double, std::milli>(Clock::now() - round0).count();
++        if (tree_active_) {
++            rt_.tree_planner.observe_round(tree_plan_, tree_path_, last_keep_, ms, cold);
++            // Calibrate main-chain draft chance bins online without mixing branch latency into linear policy.
++            int main_acc = 0;
++            for (int i = 1; i < last_keep_ && i < (int) tree_path_.size(); ++i) {
++                const int node = tree_path_[(size_t) i];
++                if (node > 0 && node < tree_plan_.T && tree_plan_.on_main[node]) ++main_acc;
++                else break;
++            }
++            if (!window_conf_.empty()) {
++                int main_len = 0;
++                for (int i = 1; i < tree_plan_.T; ++i)
++                    if (tree_plan_.on_main[i]) ++main_len;
++                if (main_len > 0) rt_.policy->observe_chances(window_conf_.data(), std::min(main_len, (int) window_conf_.size()) + 1, main_acc);
++            }
++            return;
++        }
+         if (from_sfx) rt_.policy->observe(true, T, a, sfx_match, ms);
+         else rt_.policy->observe_window(window_conf_.data(), T, a, ms);
+     }
+@@ -883,7 +979,9 @@ public:
+     void mark_loop_end() {}
+     void shed_low() { rt_.shed_if_low(); }
+     void stamp_loop_end() {}
+-    void decode_end() {}
++    void decode_end() {
++        if (tree_enabled_) rt_.tree_planner.log_request_summary();
++    }
+ 
+ private:
+     Flow prepare_image() override;
+@@ -976,6 +1074,13 @@ private:
+     uint64_t draws_ = 0;
+     bool own_drafts_ = false;
+     bool hybrid_drafts_ = false;   // the window's drafts are the drafter's (fill_drafts), not a lookup proposal
++    bool tree_enabled_ = false;
++    bool tree_active_ = false;
++    bool dtree_valid_ = false;
++    int last_keep_ = 1;
++    basalt::kernels::DraftTree dtree_{};
++    basalt::spec::LlrTreePlan tree_plan_{};
++    std::vector<int32_t> tree_path_;
+     std::vector<int32_t> drafts_, sbuf_;
+     std::vector<float> conf_, window_conf_;
+     int n_draft_ = 0;
