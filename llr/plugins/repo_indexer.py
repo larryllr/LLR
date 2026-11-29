@@ -134,16 +134,23 @@ class RepoCorpusIndexer:
         return out
 
     @staticmethod
-    def load_into_corpus(in_path: str | pathlib.Path, corpus: CorpusSuffixIndex) -> int:
-        """Load a saved ``.llr.json`` corpus file into an existing ``CorpusSuffixIndex``."""
+    def load_sequences(in_path: str | pathlib.Path) -> list[list[int]]:
+        """Load raw token sequences from a saved ``.llr.json`` corpus file."""
         data = json.loads(pathlib.Path(in_path).read_text(encoding="utf-8"))
-        count = 0
+        out: list[list[int]] = []
         for entry in data.get("files", []):
             toks = entry.get("tokens") or []
             if len(toks) >= 2:
-                corpus.add_sequence([int(t) for t in toks])
-                count += 1
-        return count
+                out.append([int(t) for t in toks])
+        return out
+
+    @staticmethod
+    def load_into_corpus(in_path: str | pathlib.Path, corpus: CorpusSuffixIndex) -> int:
+        """Load a saved ``.llr.json`` corpus file into an existing ``CorpusSuffixIndex``."""
+        seqs = RepoCorpusIndexer.load_sequences(in_path)
+        for toks in seqs:
+            corpus.add_sequence(toks)
+        return len(seqs)
 
 
 def cli_main(argv: list[str] | None = None) -> int:

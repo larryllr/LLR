@@ -1,14 +1,31 @@
-"""Official vLLM V1 General Plugin for LLR (Lossless Logit Regrafting).
+"""Official Zero-Patch vLLM V1 General Plugin for LLR (Lossless Logit Regrafting).
 
 Registered automatically via ``pyproject.toml`` entry point::
 
     [project.entry-points."vllm.general_plugins"]
     llr = "llr.plugins.vllm_plugin:register"
 
-Enable at runtime with ``VLLM_LLR_ENABLE=1`` (and optional ``VLLM_LLR_CORPUS_PATH=/path/to/repo.llr.json``).
-When vLLM V1 starts, ``register()`` installs a zero-overhead, 100% lossless LLR proposer
-companion that stacks Tier-1/Tier-2 Suffix Fast-Path, 3-Gram Target Bank, and Counterfactual
-3-Way Spine Regrafting on top of vLLM's native EAGLE-3 / DraftModel proposer.
+One-Click Usage (no vLLM source patches, no extra env vars required)::
+
+    pip install llr-spec
+
+    # 1. Zero-Extra-VRAM GPU LLR (works on ANY model: Qwen3, Llama-3, DeepSeek, Gemma, ...):
+    vllm serve Qwen/Qwen3-8B \\
+        --speculative-config '{"method": "llr", "num_speculative_tokens": 8}'
+
+    # 2. Neural EAGLE-3 + LLR GPU Hybrid:
+    vllm serve Qwen/Qwen3-8B \\
+        --speculative-config '{"method": "llr_eagle3", "model": "Tengyunw/qwen3_8b_eagle3", "num_speculative_tokens": 8}'
+
+    # Optional environment controls:
+    #   VLLM_LLR_CORPUS_PATH=/path/to/repo.llr.json   (pre-warm GPU suffix + 3-gram bank)
+    #   VLLM_LLR_TENANT_ISOLATION=1                   (strict per-request bank/corpus isolation)
+    #   VLLM_LLR_ENABLE=1                             (also activates companion Python proposer)
+
+Important: this config/registration module stays lightweight and NEVER imports
+Triton kernels at module import time; vLLM resolves ``speculator_class`` lazily
+only inside GPU worker processes when ``method="llr"`` or ``"llr_eagle3"`` is
+requested.
 """
 
 from __future__ import annotations
@@ -27,6 +44,85 @@ from ..tree import DraftTree
 
 logger = logging.getLogger("llr.plugins.vllm")
 
+# ==============================================================================
+# Native vLLM V1 SpeculatorConfig Registration (One-Click `method="llr"`)
+# ==============================================================================
+
+_VLLM_METHODS_REGISTERED: bool = False
+
+
+def _build_vllm_speculator_configs() -> tuple[type[Any], type[Any]] | None:
+    """Lazily define ``LLRSpeculatorConfig`` & ``LLREagle3SpeculatorConfig`` when vLLM is installed."""
+    try:
+        from vllm.v1.worker.gpu.spec_decode.eagle.config import Eagle3SpeculatorConfig
+        from vllm.v1.worker.gpu.spec_decode.suffix.config import SuffixSpeculatorConfig
+    except Exception:
+        return None
+
+    class LLRSpeculatorConfig(SuffixSpeculatorConfig):
+        """Zero-extra-VRAM GPU Triton LLR speculator (Suffix + Rejected-Logit Regraft + 3-Gram Bank)."""
+
+        base_method = "suffix"
+        speculator_class = "llr.plugins.vllm_llr_kernels.LLRSpeculator"
+        supported_options = frozenset({"speculator_options"})
+
+    class LLREagle3SpeculatorConfig(Eagle3SpeculatorConfig):
+        """Neural EAGLE-3 + GPU Triton LLR Suffix/Del-Spine Hybrid speculator."""
+
+        base_method = "eagle3"
+        speculator_class = "llr.plugins.vllm_llr_kernels.LLREagle3Speculator"
+        prefer_dense_token_history = True
+        supported_options = frozenset({"draft_lm_head_quantization", "speculator_options"})
+
+    return LLRSpeculatorConfig, LLREagle3SpeculatorConfig
+
+
+_CACHED_CONFIGS = _build_vllm_speculator_configs()
+if _CACHED_CONFIGS is not None:
+    LLRSpeculatorConfig, LLREagle3SpeculatorConfig = _CACHED_CONFIGS
+else:
+    LLRSpeculatorConfig = None  # type: ignore[assignment,misc]
+    LLREagle3SpeculatorConfig = None  # type: ignore[assignment,misc]
+
+
+def register_vllm_speculative_methods() -> list[str]:
+    """Register ``method='llr'`` and ``method='llr_eagle3'`` with vLLM V1 (idempotent)."""
+    global _VLLM_METHODS_REGISTERED
+    registered: list[str] = []
+    try:
+        from vllm.v1.worker.gpu.spec_decode.speculator_config import (
+            register_speculative_method,
+            registered_speculative_methods,
+        )
+    except Exception:
+        return registered
+
+    if LLRSpeculatorConfig is not None:
+        existing = set(registered_speculative_methods())
+        if "llr" not in existing:
+            register_speculative_method("llr", "llr.plugins.vllm_plugin.LLRSpeculatorConfig")
+        registered.append("llr")
+    if LLREagle3SpeculatorConfig is not None:
+        existing = set(registered_speculative_methods())
+        if "llr_eagle3" not in existing:
+            register_speculative_method(
+                "llr_eagle3", "llr.plugins.vllm_plugin.LLREagle3SpeculatorConfig"
+            )
+        registered.append("llr_eagle3")
+
+    if registered and not _VLLM_METHODS_REGISTERED:
+        _VLLM_METHODS_REGISTERED = True
+        logger.info(
+            "Registered LLR native vLLM V1 speculative methods: %s (100%% lossless, zero-patch).",
+            ", ".join(registered),
+        )
+    return registered
+
+
+# ==============================================================================
+# Stateful Python Companion Proposer (Backwards-Compatible API)
+# ==============================================================================
+
 
 class VLLMSpecDecodeLLRPlugin:
     """Stateful vLLM V1 SpecDecodeWorker companion managing multi-request LLR lattices."""
@@ -37,7 +133,10 @@ class VLLMSpecDecodeLLRPlugin:
         corpus_index: CorpusSuffixIndex | None = None,
     ) -> None:
         self.corpus = corpus_index if corpus_index is not None else CorpusSuffixIndex()
-        self.proposer = VLLMLLRProposer(config=config or LLRConfig.recommended(temperature=0.0), corpus_index=self.corpus)
+        self.proposer = VLLMLLRProposer(
+            config=config or LLRConfig.recommended(temperature=0.0),
+            corpus_index=self.corpus,
+        )
         self.active_batches: dict[str, LLRProposalBatch] = {}
         self.total_bypasses: int = 0
         self.total_requests: int = 0
@@ -129,12 +228,18 @@ def get_global_vllm_plugin() -> VLLMSpecDecodeLLRPlugin:
 
 
 def register() -> VLLMSpecDecodeLLRPlugin | None:
-    """Entry point invoked automatically by vLLM's ``load_general_plugins()``."""
+    """Entry point invoked automatically by vLLM's ``load_general_plugins()``.
+
+    Always registers ``method="llr"`` and ``method="llr_eagle3"`` in vLLM V1
+    with zero runtime overhead unless explicitly selected via
+    ``--speculative-config '{"method": "llr", ...}'``.
+    """
+    register_vllm_speculative_methods()
     if os.environ.get("VLLM_LLR_ENABLE", "0").strip().lower() not in ("1", "true", "yes", "on"):
         return None
     plugin = get_global_vllm_plugin()
     logger.info(
-        "LLR vLLM V1 plugin activated (Tier-2 corpus sequences=%d, 100%% lossless).",
+        "LLR vLLM V1 companion plugin activated (Tier-2 corpus sequences=%d, 100%% lossless).",
         plugin.corpus.num_sequences,
     )
     return plugin

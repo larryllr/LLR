@@ -49,6 +49,7 @@ class _RequestContext:
     target_bank: TargetTransitionBank
     controller: AdaptiveBudgetController | None
     committed_tokens: list[int]
+    tenant_id: str = "default"
     pending_spine: CounterfactualSpine | None = None
     pending_graft_fp: bool = False
     fast_path_bypasses: int = 0
@@ -65,9 +66,21 @@ class LLRServingProposer:
         corpus_index: CorpusSuffixIndex | None = None,
         embed_weight: torch.Tensor | None = None,
         token_strings: list[str] | None = None,
+        max_corpus_sequences: int = 512,
+        max_corpus_tokens: int = 2_000_000,
     ) -> None:
         self.config = config or LLRConfig.recommended()
-        self.corpus_index = corpus_index if corpus_index is not None else CorpusSuffixIndex()
+        self.max_corpus_sequences = max(1, int(max_corpus_sequences))
+        self.max_corpus_tokens = max(16, int(max_corpus_tokens))
+        self.corpus_index = (
+            corpus_index
+            if corpus_index is not None
+            else CorpusSuffixIndex(
+                max_sequences=self.max_corpus_sequences,
+                max_total_tokens=self.max_corpus_tokens,
+            )
+        )
+        self._corpora: dict[str, CorpusSuffixIndex] = {"default": self.corpus_index}
         self.edit_gate = EditGate(
             self.config.edit_gate,
             embed_weight=embed_weight,
@@ -75,20 +88,40 @@ class LLRServingProposer:
         )
         self._requests: dict[str, _RequestContext] = {}
 
-    def index_corpus_tokens(self, tokens: list[int]) -> None:
-        """Pre-index an external document/file/turn into the shared persistent Tier-2 corpus."""
-        self.corpus_index.add_sequence(tokens)
+    def get_tenant_corpus(self, tenant_id: str = "default") -> CorpusSuffixIndex:
+        tid = (tenant_id or "default").strip() or "default"
+        c = self._corpora.get(tid)
+        if c is None:
+            c = CorpusSuffixIndex(
+                max_sequences=self.max_corpus_sequences,
+                max_total_tokens=self.max_corpus_tokens,
+            )
+            self._corpora[tid] = c
+        return c
 
-    def register_request(self, request_id: str, prompt_ids: list[int], share_to_corpus: bool = True) -> None:
+    def index_corpus_tokens(self, tokens: list[int], *, tenant_id: str = "default") -> None:
+        """Pre-index an external document/file/turn into a tenant's bounded Tier-2 corpus."""
+        self.get_tenant_corpus(tenant_id).add_sequence(tokens)
+
+    def register_request(
+        self,
+        request_id: str,
+        prompt_ids: list[int],
+        share_to_corpus: bool = True,
+        *,
+        tenant_id: str = "default",
+    ) -> None:
         """Initialize per-request LLR state at prompt arrival."""
         pids = [int(t) for t in prompt_ids]
+        tid = (tenant_id or "default").strip() or "default"
+        corpus = self.get_tenant_corpus(tid)
         sfx = PromptHistorySuffixIndex(
             max_match_len=self.config.suffix_max_continuation,
-            corpus_index=self.corpus_index,
+            corpus_index=corpus,
         )
         sfx.extend(pids)
         if share_to_corpus and len(pids) >= 8:
-            self.corpus_index.add_sequence(pids)
+            corpus.add_sequence(pids)
         ctrl = (
             AdaptiveBudgetController(self.config, self.config.sampling)
             if self.config.enable_adaptive_controller
@@ -99,13 +132,14 @@ class LLRServingProposer:
             target_bank=TargetTransitionBank(top_k=self.config.target_bank_top_k),
             controller=ctrl,
             committed_tokens=list(pids),
+            tenant_id=tid,
         )
 
     def finish_request(self, request_id: str, share_output_to_corpus: bool = True) -> None:
-        """Release per-request state (optionally retaining committed output in Tier-2 corpus)."""
+        """Release per-request state (optionally retaining committed output in this tenant's Tier-2 corpus)."""
         ctx = self._requests.pop(request_id, None)
         if ctx is not None and share_output_to_corpus and len(ctx.committed_tokens) >= 8:
-            self.corpus_index.add_sequence(ctx.committed_tokens)
+            self.get_tenant_corpus(ctx.tenant_id).add_sequence(ctx.committed_tokens)
 
     def should_bypass_neural_draft(
         self,

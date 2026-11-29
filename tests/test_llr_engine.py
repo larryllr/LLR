@@ -961,3 +961,44 @@ def test_cpu_staged_fp8_to_cuda_forward() -> None:
     y2 = mod2.to("cuda")(x)
     assert y2.shape == (4, 256) and torch.isfinite(y2).all()
 
+
+def test_eager_hf_draft_fallback_respects_max_nodes_budget() -> None:
+    """Rev5 regression: eager HF draft fallback inside _draft_parallel_beam_tree must enforce max_nodes."""
+    from transformers import Qwen2Config, Qwen2ForCausalLM
+    from llr.engine import HFModelBackend
+
+    observed_sizes: list[int] = []
+
+    class _CountingHFTarget(HFModelBackend):
+        def forward_tree(self, tree, cache, kv_len=0):
+            observed_sizes.append(len(tree))
+            return super().forward_tree(tree, cache, kv_len=kv_len)
+
+    torch.manual_seed(42)
+    cfg_m = Qwen2Config(
+        vocab_size=128,
+        hidden_size=64,
+        intermediate_size=128,
+        num_hidden_layers=1,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        max_position_embeddings=256,
+        attn_implementation="sdpa",
+    )
+    tm = Qwen2ForCausalLM(cfg_m).eval()
+    dm = Qwen2ForCausalLM(cfg_m).eval()
+    target = _CountingHFTarget(tm, use_cuda_graph=False, use_tree_cuda_graph=False, use_triton_tree_attn=False)
+    draft = HFModelBackend(dm, use_cuda_graph=False, use_tree_cuda_graph=False, use_triton_tree_attn=False)
+
+    cfg = LLRConfig.recommended(temperature=0.0)
+    cfg.max_tree_nodes = 32
+    cfg.draft_max_nodes = 32
+    cfg.enable_adaptive_controller = True
+    cfg.enable_suffix_tree = False
+    cfg.enable_target_bank = False
+    cfg.enable_fast_path = False
+
+    res = LLREngine(target, draft, config=cfg, mode="llr").generate([1, 2, 3, 4], max_new_tokens=6)
+    assert len(res.generated_ids) == 6
+    assert observed_sizes and max(observed_sizes) <= 32, f"Exceeded max_nodes=32: {observed_sizes}"
+

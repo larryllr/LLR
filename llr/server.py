@@ -26,7 +26,7 @@ from .suffix_bank import CorpusSuffixIndex
 
 
 class LLRServerState:
-    """Thread-safe runtime holding the loaded LLREngine, tokenizer, and live Tier-2 corpus."""
+    """Thread-safe runtime holding the loaded LLREngine, tokenizer, and tenant-isolated bounded Tier-2 corpora."""
 
     def __init__(
         self,
@@ -34,37 +34,85 @@ class LLRServerState:
         engine: LLREngine,
         tokenizer: Any,
         corpus_index: CorpusSuffixIndex | None = None,
+        *,
+        max_corpus_sequences: int = 512,
+        max_corpus_tokens: int = 2_000_000,
     ) -> None:
         self.model_name = model_name
         self.engine = engine
         self.tokenizer = tokenizer
-        self.corpus = corpus_index if corpus_index is not None else (engine.corpus_index or CorpusSuffixIndex())
-        self.engine.corpus_index = self.corpus
+        self.max_corpus_sequences = max(1, int(max_corpus_sequences))
+        self.max_corpus_tokens = max(16, int(max_corpus_tokens))
+        default_corpus = (
+            corpus_index
+            if corpus_index is not None
+            else (
+                engine.corpus_index
+                if engine.corpus_index is not None
+                else CorpusSuffixIndex(
+                    max_sequences=self.max_corpus_sequences,
+                    max_total_tokens=self.max_corpus_tokens,
+                )
+            )
+        )
+        self.corpus = default_corpus
+        self._corpora: dict[str, CorpusSuffixIndex] = {"default": default_corpus}
+        self.engine.corpus_index = default_corpus
         self.lock = threading.Lock()
         self.requests_served: int = 0
         self.total_tokens: int = 0
         self.total_decode_s: float = 0.0
         self.corpus_pushes: int = 0
 
-    def ingest_corpus_files(self, files: list[dict[str, Any]]) -> dict[str, int]:
+    def get_corpus(self, tenant_id: str | None = None) -> CorpusSuffixIndex:
+        tid = (tenant_id or "default").strip() or "default"
+        c = self._corpora.get(tid)
+        if c is None:
+            c = CorpusSuffixIndex(
+                max_sequences=self.max_corpus_sequences,
+                max_total_tokens=self.max_corpus_tokens,
+            )
+            self._corpora[tid] = c
+        return c
+
+    def _encode_messages(self, messages: list[dict[str, Any]]) -> list[int]:
+        if hasattr(self.tokenizer, "apply_chat_template"):
+            try:
+                raw = self.tokenizer.apply_chat_template(
+                    messages, tokenize=True, add_generation_prompt=True, enable_thinking=False
+                )
+            except TypeError:
+                raw = self.tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)
+            return [int(x) for x in (raw["input_ids"] if hasattr(raw, "input_ids") else raw)]
+        joined = "\n".join(f"{m.get('role', 'user')}: {m.get('content', '')}" for m in messages) + "\nassistant:"
+        return [int(t) for t in self.tokenizer.encode(joined, add_special_tokens=False)]
+
+    def ingest_corpus_files(self, files: list[dict[str, Any]], *, tenant_id: str = "default") -> dict[str, int | str]:
         added_files = 0
         added_tokens = 0
+        tid = (tenant_id or "default").strip() or "default"
         with self.lock:
+            corpus = self.get_corpus(tid)
             for item in files:
                 content = item.get("content", "")
                 if not isinstance(content, str) or not content.strip():
                     continue
                 toks = [int(t) for t in self.tokenizer.encode(content, add_special_tokens=False)]
                 if len(toks) >= 2:
-                    self.corpus.add_sequence(toks)
+                    corpus.add_sequence(toks)
                     added_files += 1
                     added_tokens += len(toks)
             self.corpus_pushes += 1
+            n_seq = corpus.num_sequences
+            n_tok = corpus.total_tokens
+            evicted = corpus.evicted_sequences
         return {
+            "tenant_id": tid,
             "added_files": added_files,
             "added_tokens": added_tokens,
-            "corpus_sequences": self.corpus.num_sequences,
-            "corpus_total_tokens": self.corpus.total_tokens,
+            "corpus_sequences": n_seq,
+            "corpus_total_tokens": n_tok,
+            "evicted_sequences": evicted,
         }
 
     def generate_chat(
@@ -75,38 +123,48 @@ class LLRServerState:
         temperature: float = 0.0,
         top_p: float = 1.0,
         top_k: int = 0,
+        tenant_id: str = "default",
+        on_chunk: Any = None,
     ) -> dict[str, Any]:
-        if hasattr(self.tokenizer, "apply_chat_template"):
-            try:
-                raw = self.tokenizer.apply_chat_template(
-                    messages, tokenize=True, add_generation_prompt=True, enable_thinking=False
-                )
-            except TypeError:
-                raw = self.tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)
-            prompt_ids = [int(x) for x in (raw["input_ids"] if hasattr(raw, "input_ids") else raw)]
-        else:
-            joined = "\n".join(f"{m.get('role', 'user')}: {m.get('content', '')}" for m in messages) + "\nassistant:"
-            prompt_ids = [int(t) for t in self.tokenizer.encode(joined, add_special_tokens=False)]
-
+        prompt_ids = self._encode_messages(messages)
         samp = SamplingConfig(temperature=float(temperature), top_p=float(top_p), top_k=int(top_k))
         eos_id = getattr(self.tokenizer, "eos_token_id", None)
+        tid = (tenant_id or "default").strip() or "default"
+
+        all_stream_ids: list[int] = []
+        emitted_text_len = 0
+
+        def _on_tokens(new_ids: list[int]) -> None:
+            nonlocal emitted_text_len
+            if on_chunk is None:
+                return
+            all_stream_ids.extend(new_ids)
+            full_text = self.tokenizer.decode(all_stream_ids, skip_special_tokens=True)
+            delta = full_text[emitted_text_len:]
+            emitted_text_len = len(full_text)
+            if delta:
+                on_chunk(delta)
 
         with self.lock:
+            corpus = self.get_corpus(tid)
             t0 = time.perf_counter()
             res = self.engine.generate(
                 prompt_ids,
                 max_new_tokens=int(max_tokens),
                 sampling=samp,
                 eos_token_id=eos_id,
-                corpus_index=self.corpus,
+                corpus_index=corpus,
+                on_tokens=_on_tokens if on_chunk is not None else None,
             )
             dt = max(time.perf_counter() - t0, 1e-6)
-            # Commit generated output into persistent Tier-2 corpus for instant multi-turn reuse!
+            # Commit generated output strictly into THIS tenant's bounded Tier-2 corpus (zero cross-tenant leakage).
             if len(res.generated_ids) >= 8:
-                self.corpus.add_sequence(list(res.generated_ids))
+                corpus.add_sequence(list(res.generated_ids))
             self.requests_served += 1
             self.total_tokens += len(res.generated_ids)
             self.total_decode_s += dt
+            c_seqs = corpus.num_sequences
+            c_toks = corpus.total_tokens
 
         text = self.tokenizer.decode(res.generated_ids, skip_special_tokens=True)
         return {
@@ -127,10 +185,13 @@ class LLRServerState:
                 "total_tokens": len(prompt_ids) + len(res.generated_ids),
             },
             "llr_telemetry": {
+                "tenant_id": tid,
+                "prefill_ms": round(res.telemetry.prefill_time_s * 1000.0, 2),
                 "tokens_per_sec": round(len(res.generated_ids) / dt, 2),
                 "mean_accepted_per_pass": round(res.telemetry.mean_accepted_per_pass, 3),
                 "fast_path_bypasses": int(res.telemetry.fast_path_bypasses),
-                "corpus_sequences": self.corpus.num_sequences,
+                "corpus_sequences": c_seqs,
+                "corpus_total_tokens": c_toks,
             },
         }
 
@@ -160,16 +221,23 @@ def make_llr_http_server(state: LLRServerState, host: str = "127.0.0.1", port: i
                 )
             elif self.path == "/v1/llr/stats":
                 avg_tps = state.total_tokens / max(state.total_decode_s, 1e-6)
+                tid = (self.headers.get("X-LLR-Tenant") or "default").strip() or "default"
+                c = state.get_corpus(tid)
                 self._send_json(
                     200,
                     {
                         "model": state.model_name,
+                        "tenant_id": tid,
+                        "tenants_active": len(state._corpora),
                         "requests_served": state.requests_served,
                         "total_tokens": state.total_tokens,
                         "avg_tokens_per_sec": round(avg_tps, 2),
                         "corpus_pushes": state.corpus_pushes,
-                        "corpus_sequences": state.corpus.num_sequences,
-                        "corpus_total_tokens": state.corpus.total_tokens,
+                        "corpus_sequences": c.num_sequences,
+                        "corpus_total_tokens": c.total_tokens,
+                        "corpus_evicted_sequences": c.evicted_sequences,
+                        "max_corpus_sequences": c.max_sequences,
+                        "max_corpus_tokens": c.max_total_tokens,
                     },
                 )
             else:
@@ -184,24 +252,73 @@ def make_llr_http_server(state: LLRServerState, host: str = "127.0.0.1", port: i
                 self._send_json(400, {"error": f"Invalid JSON: {exc}"})
                 return
 
+            tenant_id = str(
+                body.get("tenant_id") or self.headers.get("X-LLR-Tenant") or "default"
+            ).strip() or "default"
+
             if self.path == "/v1/llr/corpus":
                 files = body.get("files", [])
                 if not isinstance(files, list):
                     self._send_json(400, {"error": "'files' must be a list"})
                     return
-                res = state.ingest_corpus_files(files)
+                res = state.ingest_corpus_files(files, tenant_id=tenant_id)
                 self._send_json(200, {"status": "ok", **res})
             elif self.path == "/v1/chat/completions":
                 msgs = body.get("messages", [])
                 if not isinstance(msgs, list) or not msgs:
                     self._send_json(400, {"error": "'messages' must be a non-empty list"})
                     return
+                want_stream = bool(body.get("stream", False))
+                if want_stream:
+                    req_id = f"chatcmpl-llr-{uuid.uuid4().hex[:12]}"
+                    created = int(time.time())
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+
+                    def _emit_sse(delta_text: str) -> None:
+                        frame = {
+                            "id": req_id,
+                            "object": "chat.completion.chunk",
+                            "created": created,
+                            "model": state.model_name,
+                            "choices": [{"index": 0, "delta": {"content": delta_text}, "finish_reason": None}],
+                        }
+                        self.wfile.write(f"data: {json.dumps(frame, ensure_ascii=False)}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+
+                    out = state.generate_chat(
+                        msgs,
+                        max_tokens=int(body.get("max_tokens", 256)),
+                        temperature=float(body.get("temperature", 0.0)),
+                        top_p=float(body.get("top_p", 1.0)),
+                        top_k=int(body.get("top_k", 0)),
+                        tenant_id=tenant_id,
+                        on_chunk=_emit_sse,
+                    )
+                    fin_frame = {
+                        "id": req_id,
+                        "object": "chat.completion.chunk",
+                        "created": created,
+                        "model": state.model_name,
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": out["choices"][0]["finish_reason"]}],
+                        "usage": out["usage"],
+                        "llr_telemetry": out["llr_telemetry"],
+                    }
+                    self.wfile.write(f"data: {json.dumps(fin_frame, ensure_ascii=False)}\n\n".encode("utf-8"))
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+                    return
+
                 out = state.generate_chat(
                     msgs,
                     max_tokens=int(body.get("max_tokens", 256)),
                     temperature=float(body.get("temperature", 0.0)),
                     top_p=float(body.get("top_p", 1.0)),
                     top_k=int(body.get("top_k", 0)),
+                    tenant_id=tenant_id,
                 )
                 self._send_json(200, out)
             else:
@@ -217,6 +334,8 @@ def cli_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quant", choices=("bf16", "fp8", "int4"), default="bf16", help="Zero-dependency target quantization")
     parser.add_argument("--fuse-ops", action="store_true", default=True, help="Fuse Target RMSNorm + GateUp SwiGLU")
     parser.add_argument("--max-cache-len", type=int, default=2048, help="Static KV cache capacity for CUDA Graphs")
+    parser.add_argument("--max-corpus-sequences", type=int, default=512, help="Max sequences retained per tenant Tier-2 corpus")
+    parser.add_argument("--max-corpus-tokens", type=int, default=2_000_000, help="Max tokens retained per tenant Tier-2 corpus")
     parser.add_argument("--repo", default="", help="Optional workspace/repo path to pre-index into Tier-2 corpus")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
@@ -270,7 +389,10 @@ def cli_main(argv: list[str] | None = None) -> int:
         e3.quantize_fp8_sm89(quantize_lm_head=True, quantize_fc=True)
         draft_be = Eagle3DraftBackend(e3, use_cuda_graph=True)
 
-    corpus = CorpusSuffixIndex()
+    corpus = CorpusSuffixIndex(
+        max_sequences=int(args.max_corpus_sequences),
+        max_total_tokens=int(args.max_corpus_tokens),
+    )
     if args.repo:
         idx = RepoCorpusIndexer(lambda s: tok.encode(s, add_special_tokens=False), corpus_index=corpus)
         st = idx.index_directory(args.repo)
@@ -278,7 +400,14 @@ def cli_main(argv: list[str] | None = None) -> int:
 
     cfg = LLRConfig.ultra(temperature=0.0) if draft_be is not None else LLRConfig.zero_draft(temperature=0.0)
     engine = LLREngine(target=target_be, draft=draft_be, config=cfg, corpus_index=corpus)
-    state = LLRServerState(args.model, engine, tok, corpus_index=corpus)
+    state = LLRServerState(
+        args.model,
+        engine,
+        tok,
+        corpus_index=corpus,
+        max_corpus_sequences=int(args.max_corpus_sequences),
+        max_corpus_tokens=int(args.max_corpus_tokens),
+    )
     srv = make_llr_http_server(state, host=args.host, port=args.port)
     print(f"[llr-serve] Serving {args.model} on http://{args.host}:{args.port} (POST /v1/chat/completions & /v1/llr/corpus)", flush=True)
     try:

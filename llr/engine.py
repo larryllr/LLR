@@ -1315,6 +1315,7 @@ class LLREngine:
                 tel=tel,
                 sync_timing=sync_timing,
                 depth_override=min(max_depth, self.config.draft_len),
+                max_nodes=max_nodes,
             )
 
         tree = DraftTree(root_token=root_token)
@@ -1831,6 +1832,7 @@ class LLREngine:
         seed: int | None = None,
         sync_timing: bool = False,
         corpus_index: CorpusSuffixIndex | None = None,
+        on_tokens: Callable[[list[int]], None] | None = None,
     ) -> GenerationResult:
         sampling = sampling or self.config.sampling
         rng = torch.Generator().manual_seed(seed) if seed is not None else None
@@ -1897,6 +1899,8 @@ class LLREngine:
         pending_root, _ = sample_token(first_logits, sampling, generator=rng)
         committed_prefix = list(prompt_list)
         generated = [pending_root]
+        if on_tokens is not None and max_new_tokens > 0:
+            on_tokens([pending_root])
 
         if is_eagle3:
             aux0 = getattr(self.target, "last_aux_hidden", None)
@@ -2248,12 +2252,16 @@ class LLREngine:
             for lin in res.accepted_lineages:
                 tel.salvaged_by_lineage[lin] = tel.salvaged_by_lineage.get(lin, 0) + 1
 
+            emitted_this_round: list[int] = []
             for tok in res.emitted_tokens:
                 if len(generated) >= max_new_tokens:
                     break
                 generated.append(tok)
+                emitted_this_round.append(tok)
                 if eos_token_id is not None and tok == eos_token_id:
                     break
+            if on_tokens is not None and emitted_this_round:
+                on_tokens(emitted_this_round)
 
             if len(generated) >= max_new_tokens or (
                 eos_token_id is not None and generated[-1] == eos_token_id
