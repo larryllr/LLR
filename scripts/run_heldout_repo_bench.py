@@ -172,7 +172,7 @@ def extract_code_block(text: str) -> str:
 
 
 def verify_patch_completion(text: str, task: dict[str, Any]) -> dict[str, bool]:
-    """Automated executable AST syntax & semantic patch verification."""
+    """Automated AST structural check for held-out repository edit completions."""
     code = extract_code_block(text)
     if not code:
         return {"syntax_valid": False, "func_found": False, "patch_pass": False}
@@ -189,8 +189,20 @@ def verify_patch_completion(text: str, task: dict[str, Any]) -> dict[str, bool]:
     if target_fn is None:
         return {"syntax_valid": True, "func_found": False, "patch_pass": False}
 
-    # Verify body wasn't trivially stubbed out
-    body_ok = len(target_fn.body) >= max(1, int(task["orig_stmts"] * 0.6))
+    # Reject trivially stubbed bodies (e.g., repeated `pass` / `return None`)
+    non_trivial_stmts = [
+        s
+        for s in target_fn.body
+        if not isinstance(s, ast.Pass)
+        and not (
+            isinstance(s, ast.Return)
+            and (s.value is None or (isinstance(s.value, ast.Constant) and s.value.value is None))
+        )
+    ]
+    body_ok = (
+        len(target_fn.body) >= max(1, int(task["orig_stmts"] * 0.6))
+        and len(non_trivial_stmts) >= max(1, int(task["orig_stmts"] * 0.5))
+    )
     if not body_ok:
         return {"syntax_valid": True, "func_found": True, "patch_pass": False}
 
@@ -204,9 +216,17 @@ def verify_patch_completion(text: str, task: dict[str, Any]) -> dict[str, bool]:
 
     if task["task_kind"] == "add_kwarg":
         add_kw = task["added_kw"]
-        all_arg_names = [a.arg for a in target_fn.args.args] + [a.arg for a in target_fn.args.kwonlyargs]
-        passed = add_kw in all_arg_names
-        return {"syntax_valid": True, "func_found": True, "patch_pass": bool(passed)}
+        kw_names = [a.arg for a in target_fn.args.kwonlyargs]
+        if add_kw not in kw_names:
+            return {"syntax_valid": True, "func_found": True, "patch_pass": False}
+        kw_idx = kw_names.index(add_kw)
+        kw_default = (
+            target_fn.args.kw_defaults[kw_idx]
+            if kw_idx < len(target_fn.args.kw_defaults)
+            else None
+        )
+        default_is_none = isinstance(kw_default, ast.Constant) and kw_default.value is None
+        return {"syntax_valid": True, "func_found": True, "patch_pass": bool(default_is_none)}
 
     return {"syntax_valid": True, "func_found": True, "patch_pass": False}
 

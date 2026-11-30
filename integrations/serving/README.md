@@ -137,35 +137,35 @@ All offline cold-corpus benchmarks use 32 balanced prompts across 4 domains (Cod
 | **`B = 4`** | `50.7 tok/s` | `114.8 tok/s` (`τ=3.83`) | `113.3 tok/s` (`τ=3.83`) | **`115.0 tok/s`** (`τ=4.68`, `2.27×` AR, `27/32` AR & E3) | `+1.6% [-2.9%, +6.3%]` (`+0.2% [-3.6%, +4.5%]` vs Ov.) | `4985 → 4721 ms` (`-5.3%`) |
 | **`B = 8`** | `99.8 tok/s` | `162.9 tok/s` (`τ=3.85`) | `164.7 tok/s` (`τ=3.85`) | **`174.2 tok/s`** (`τ=4.60`, `1.75×` AR) | `+5.8% [-3.9%, +14.5%]` (`+6.9% [-2.2%, +14.4%]` vs Ov.) | `6353 → 6259 ms` (`-1.5%`) |
 
-### 4. Live Online Continuous-Arrival Poisson Multi-Tenant HTTP/SSE (`vllm serve`, `outputs_l4_paper/l4_vllm_online_poisson.json`)
+### 4. Single-Trace Live Online Poisson HTTP/SSE (`vllm serve`, `outputs_l4_paper/l4_vllm_online_poisson.json`)
 
-64 streaming SSE requests across 4 tenants arriving under a fixed-seed Poisson process ($\lambda \in \{2.0, 4.0\}\,\text{req/s}$, `max_tokens=160`, prefix cache disabled, fresh `vllm serve` restarted per `(mode, rate)`):
+64 streaming SSE requests (32 prompts repeated twice; all modes hit the 160-token cap) arriving under one controlled Poisson sequence per rate ($\lambda \in \{2.0, 4.0\}\,\text{req/s}$, prefix cache disabled, fresh `vllm serve` restarted per `(mode, rate)`). *Client In-Flight* is peak client-side in-flight requests (`max_num_seqs=32` on server); *Client TTFT* measures time to first SSE chunk (network + queueing + prefill); `req-sc.` = request-scoped cache isolation (`VLLM_LLR_TENANT_ISOLATION=1`).
 
-| Rate $\lambda$ | Mode | Peak Conc. | Sustained `tok/s` | TTFT P50 / P95 | TPOT P50 | E2E P50 / P95 | Paired E2E Speedup (95% CI) |
+| Rate $\lambda$ | Mode | Client In-Flight | Sustained `tok/s` | Client TTFT P50 / P95 | TPOT P50 | E2E P50 / P95 | Paired E2E Speedup (Point / 4-Req Block CI) |
 |---|---|---:|---:|---:|---:|---:|---|
-| `2.0 req/s` | `suffix_k8` (shared) | 24 | `264.8` | `249 / 366 ms` | `39.6 ms` | `6.57 / 13.22 s` | baseline (no-draft) |
-| `2.0 req/s` | **`llr_shared_k8`** | 20 | `245.8` | **`239 / 319 ms`** | `40.0 ms` | `6.61 / 10.71 s` | **`1.116×`** `[1.037, 1.185]` vs `suffix_k8` |
-| `2.0 req/s` | `llr_isolated_k8` (iso.) | 27 | `217.1` | `303 / 392 ms` | `80.1 ms` | `13.08 / 15.40 s` | `0.545×` `[0.457, 0.636]` (privacy trade-off) |
+| `2.0 req/s` | `suffix_k8` (shared) | 24 | **`264.8`** | `249 / 366 ms` | `39.6 ms` | `6.57 / 13.22 s` | baseline (no-draft) |
+| `2.0 req/s` | **`llr_shared_k8`** | 20 | `245.8` | **`239 / 319 ms`** | `40.0 ms` | `6.61 / 10.71 s` | `1.116×` `[1.037, 1.185]` (blk `[0.980, 1.207]`) |
+| `2.0 req/s` | `llr_isolated_k8` (req-sc.) | 27 | `217.1` | `303 / 392 ms` | `80.1 ms` | `13.08 / 15.40 s` | `0.545×` `[0.457, 0.636]` (sharing-off cost) |
 | `2.0 req/s` | `eagle3_k8` / `eagle3_k5` | 14 / 13 | `242.4 / 245.0` | `282 / 244 ms` | `35.6 / 32.2 ms` | `5.96 / 5.36 s` | neural baselines |
-| `2.0 req/s` | **`llr_eagle3_v3_k8` (iso.)** | **13** | **`248.1`** | **`233 / 300 ms`** | **`31.1 ms`** | **`5.17 / 6.31 s`** | **`1.136×`** vs `e3_8`; **`1.045×`** vs `e3_5` |
+| `2.0 req/s` | **`llr_eagle3_v3_k8` (req-sc.)** | **13** | `248.1` | **`233 / 300 ms`** | **`31.1 ms`** | **`5.17 / 6.31 s`** | **`1.136×`** (blk `[1.114, 1.160]`) vs `e3_8`; **`1.045×`** (blk `[1.025, 1.066]`) vs `e3_5` |
 | `4.0 req/s` | `suffix_k8` (shared) | 52 | `320.7` | `1369 / 6539 ms` | `68.5 ms` | `14.03 / 19.03 s` | baseline (no-draft) |
-| `4.0 req/s` | **`llr_shared_k8`** | 46 | **`359.6`** (`+12.1%`) | **`497 / 4329 ms`** (`-63.7%`) | **`62.2 ms`** | **`11.87 / 16.45 s`** | **`1.186×`** `[1.151, 1.225]` vs `suffix_k8` |
-| `4.0 req/s` | `llr_isolated_k8` (iso.) | 54 | `243.9` | `1875 / 9660 ms` | `101.5 ms` | `21.55 / 25.40 s` | `0.671×` `[0.610, 0.738]` (privacy trade-off) |
+| `4.0 req/s` | **`llr_shared_k8`** | 46 | **`359.6`** (`+12.1%`) | **`497 / 4329 ms`** (`-63.7%`) | **`62.2 ms`** | **`11.87 / 16.45 s`** | **`1.186×`** `[1.151, 1.225]` (blk `[1.159, 1.222]`) |
+| `4.0 req/s` | `llr_isolated_k8` (req-sc.) | 54 | `243.9` | `1875 / 9660 ms` | `101.5 ms` | `21.55 / 25.40 s` | `0.671×` `[0.610, 0.738]` (sharing-off cost) |
 | `4.0 req/s` | `eagle3_k8` / `eagle3_k5` | 37 / 30 | `374.9 / 420.9` | `457 / 311 ms` | `56.0 / 43.5 ms` | `9.64 / 7.21 s` | neural baselines |
-| `4.0 req/s` | **`llr_eagle3_v3_k8` (iso.)** | 34 | **`398.5`** (`+6.3%`) | **`370 / 495 ms`** (`-73.9%` P95) | `50.6 ms` | `8.44 / 10.58 s` | **`1.127×`** vs `e3_8`; `0.847×` vs `e3_5` |
+| `4.0 req/s` | **`llr_eagle3_v3_k8` (req-sc.)** | 34 | **`398.5`** (`+6.3%`) | **`370 / 495 ms`** (`-73.9%` P95) | `50.6 ms` | `8.44 / 10.58 s` | **`1.127×`** (blk `[1.096, 1.161]`) vs `e3_8`; `0.847×` vs `e3_5` |
 
-### 5. Held-Out Third-Party `starlette 1.10.0` Attribution & Executable AST Patch Suite (`outputs_l4_paper/l4_vllm_heldout_starlette.json`, `l4_sglang_heldout_starlette.json`)
+### 5. Held-Out Third-Party `starlette 1.10.0` Attribution & AST Structural Check (`outputs_l4_paper/l4_vllm_heldout_starlette.json`, `l4_sglang_heldout_starlette.json`)
 
-36 `.py` files (`58,877` corpus tokens scanned+tokenized in **`268.5–277.7 ms`**), 16 AST-extracted edit prompts (mean input `217.9` tokens, `max_tokens=320`). **Every single mode achieves `16/16` AST syntax validity, `16/16` executable patch pass, `16/16` natural EOS completion, and `16/16 (100%)` exact parity!**
+36 `.py` files (`58,877` corpus tokens scanned+tokenized in **`268.5–277.7 ms`**), 16 AST-extracted edit prompts (mean input `217.9` tokens, `max_tokens=320`). **Every single mode passes `16/16` AST structural checks (parseable target function, required parameter name, statement count), `16/16` finish below the 320-token cap, and `16/16 (100%)` exact parity!** (`suffix_repo` = same-repo suffix-only plugin control with regrafting/bank disabled; SGLang `nocorpus` = no external preloaded corpus, dynamic sharing retained.)
 
 | Engine & Batch | Stock `eagle3` | Same-Repo `suffix_repo` / `repo_nograft` | `nocorpus` | **Full LLR + Repo** (`τ`) | vs Stock `eagle3` (95% CI) | E2E P95 (`e3 → LLR`) |
 |---|---:|---:|---:|---:|---:|---:|
 | **vLLM `B = 1` (`K=16`)** | `34.3 tok/s` (`τ=3.09`) | **`114.2`** (`sfx_repo`, `3.33×`) / `114.3` | `113.9` | `113.4` (`τ=9.80`) | **`3.30×`** `[2.90, 3.72]` | `7.27s → 2.08s` (`-71.4%`) |
 | **vLLM `B = 4` (`K=16`)** | `87.4 tok/s` (`τ=3.08`) | **`450.3`** (`sfx_repo`, `5.15×`) / `401.3` | `407.1` | `406.0` (`τ=14.43`) | **`4.65×`** `[4.14, 5.16]` | `8.27s → 1.88s` (`-77.3%`) |
 | **SGLang `B = 1` (`D=32`)** | `36.0 tok/s` (`τ=3.30`) | `116.8` (`repo_nograft`) | **`119.8`** | `118.9` (`τ=10.96`) | **`3.30×`** `[2.75, 3.97]` | `6.82s → 2.03s` (`-70.3%`) |
-| **SGLang `B = 4` (`D=32`)** | `94.7 tok/s` (`τ=3.30`) | `273.8` (`repo_nograft`) | `264.7` | **`284.6`** (`τ=10.96`, `+7.6%` vs `nc`, `+4.0%` vs `nograft`) | **`3.01×`** `[2.15, 3.95]` | `7.48s → 2.46s` (`-67.1%`) |
+| **SGLang `B = 4` (`D=32`)** | `94.7 tok/s` (`τ=3.30`) | `273.8` (`repo_nograft`) | `264.7` | **`284.6`** (`τ=10.96`; `+7.56% [-0.37%, +15.28%]` vs `nc`; `+3.98% [-0.31%, +9.66%]` vs `nograft`) | **`3.01×`** `[2.15, 3.95]` | `7.48s → 2.46s` (`-67.1%`) |
 
-*(Honest attribution: on verbatim in-prompt edits, Prompt/Suffix Fast-Path drives nearly all of the `3.3×–5.2×` jump over neural EAGLE-3—same-repo GPU `suffix_repo_k16` reaches `114.2 / 450.3 tok/s`—while LLR's regrafting + 3-gram bank adds `+7.2%–11.4%` offline and `+11.6%–18.6%` online over `suffix` on mixed/low-repeat workloads, plus `+4.0%–7.6%` on SGLang `B=4`.)*
+*(Honest attribution: on verbatim in-prompt edits, Prompt/Suffix Fast-Path drives nearly all of the `3.3×–5.2×` jump over neural EAGLE-3—same-repo suffix-only control `suffix_repo_k16` reaches `114.2 / 450.3 tok/s`—while LLR's regrafting + 3-gram bank adds `+7.2%–11.4%` offline and `+11.6%–18.6%` online over `suffix` on mixed/low-repeat workloads, plus crossing-zero point gains of `+3.98%–7.56%` on SGLang `B=4`.)*
 
 ---
 

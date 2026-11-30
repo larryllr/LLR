@@ -65,8 +65,8 @@ def draw_online_poisson_panel(
     f_val = load_font(11, bold=True)
     f_leg = load_font(12)
 
-    draw.text((x0 + 22, y0 + 16), "(A) Live Online Poisson Multi-Tenant Serving (vllm serve, L4)", font=f_title, fill=(15, 23, 42))
-    draw.text((x0 + 22, y0 + 44), "64 SSE reqs, 4 tenants, fresh server per (mode, rate); Mean E2E Latency (lower is better)", font=f_sub, fill=(71, 85, 105))
+    draw.text((x0 + 22, y0 + 16), "(A) Single-Trace Live Online Poisson Serving (vllm serve, L4)", font=f_title, fill=(15, 23, 42))
+    draw.text((x0 + 22, y0 + 44), "64 SSE reqs, 1 trace/rate, fresh server per (mode, rate); Mean E2E Latency (lower is better)", font=f_sub, fill=(71, 85, 105))
 
     c_sfx = (59, 130, 246)
     c_llrs = (16, 185, 129)
@@ -78,12 +78,12 @@ def draw_online_poisson_panel(
     leg_row1 = [
         ("suffix (K=8)", c_sfx),
         ("LLR shared (K=8)", c_llrs),
-        ("LLR tenant-iso (K=8)", c_llri),
+        ("LLR req-scoped (K=8)", c_llri),
     ]
     leg_row2 = [
         ("eagle3 (K=8)", c_e8),
         ("eagle3 (K=5)", c_e5),
-        ("LLR-E3 v3 (K=8, tenant-iso)", c_v3),
+        ("LLR-E3 v3 (K=8, req-scoped)", c_v3),
     ]
     for ri, row in enumerate([leg_row1, leg_row2]):
         lx = x0 + 22
@@ -106,8 +106,8 @@ def draw_online_poisson_panel(
     draw.line([(px0, py0), (px0, py1)], fill=(148, 163, 184), width=2)
 
     rates = [
-        ("2.0", "lambda = 2.0 req/s (moderate)", "peak 13-27 in-flight | v3 fastest of 6"),
-        ("4.0", "lambda = 4.0 req/s (saturated)", "peak 30-54 in-flight | LLR TTFT -63.7%"),
+        ("2.0", "lambda = 2.0 req/s (moderate)", "peak 13-27 in-flight | v3 lowest E2E"),
+        ("4.0", "lambda = 4.0 req/s (saturated)", "peak 30-54 in-flight | client TTFT -63.7%"),
     ]
     modes = [
         ("suffix_k8", c_sfx),
@@ -173,7 +173,7 @@ def draw_heldout_starlette_panel(
     f_leg = load_font(12)
 
     draw.text((x0 + 22, y0 + 16), "(B) Held-Out Third-Party starlette 1.10.0 Attribution (L4)", font=f_title, fill=(15, 23, 42))
-    draw.text((x0 + 22, y0 + 44), "36 files (58.9K tok in 269ms), max_tok=320: 16/16 AST patch pass, 16/16 EOS, 16/16 exact", font=f_sub, fill=(71, 85, 105))
+    draw.text((x0 + 22, y0 + 44), "36 files (58.9K tok in 269ms), max_tok=320: 16/16 AST check, 16/16 <320 tok, 16/16 exact", font=f_sub, fill=(71, 85, 105))
 
     c_ve = (148, 163, 184)
     c_vs = (59, 130, 246)
@@ -216,7 +216,7 @@ def draw_heldout_starlette_panel(
 
     batches = [
         ("1", "B = 1 (Interactive)", "Prompt/Suffix FP drives ~3.3x over E3"),
-        ("4", "B = 4 (Batched)", "vLLM sfx 5.15x | SGLang +repo +7.6% vs nc"),
+        ("4", "B = 4 (Batched)", "vLLM sfx 5.15x | SGLang +7.6% (CI crosses 0)"),
     ]
     grp_w = pw / len(batches)
     bar_w = grp_w * 0.105

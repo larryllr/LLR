@@ -109,3 +109,14 @@ def test_ast_repo_prompt_builders_and_executable_patch_verifier() -> None:
     patched_code = re.sub(rf"\b{re.escape(t0['old_name'])}\b", t0["new_name"], orig_code)
     chk_ok = rh.verify_patch_completion(f"```python\n{patched_code}\n```", t0)
     assert chk_ok["syntax_valid"] and chk_ok["func_found"] and chk_ok["patch_pass"]
+
+    # Adversarial check: stubbed body and positional (non-kwonly) add_kwarg must fail
+    t1 = tasks[1]
+    assert t1["task_kind"] == "add_kwarg"
+    stub_bad = (
+        f"```python\ndef {t1['func_name']}({t1['added_kw']}):\n"
+        + "    pass\n" * max(4, t1["orig_stmts"])
+        + "    return None\n```"
+    )
+    chk_bad = rh.verify_patch_completion(stub_bad, t1)
+    assert chk_bad["syntax_valid"] and chk_bad["func_found"] and not chk_bad["patch_pass"]
