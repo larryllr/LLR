@@ -408,6 +408,10 @@ def main() -> int:
             ("llr_isolated_k8", "suffix_k8"),
             ("llr_eagle3_v3_k8", "eagle3_k8"),
             ("llr_eagle3_v3_k8", "eagle3_k5"),
+            ("llr_universal_e3_k8", "eagle3_k8"),
+            ("llr_universal_e3_k8", "eagle3_k5"),
+            ("llr_universal_zero_shared_k8", "suffix_k8"),
+            ("llr_universal_zero_k8", "suffix_k8"),
         ]
         for cand, base in pairs:
             if cand in results and base in results:

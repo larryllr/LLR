@@ -49,6 +49,7 @@ from __future__ import annotations
 import logging
 import os
 import pathlib
+import re
 from typing import Any
 
 import torch
@@ -73,6 +74,32 @@ def _parse_bool_env(name: str) -> bool | None:
         return False
     if raw in ("1", "true", "yes", "on"):
         return True
+    return None
+
+
+def _infer_parallel_num_spec_tokens(model_str: str) -> int | None:
+    """Infer default num_speculative_tokens for DFlash/DSpark checkpoints when omitted."""
+    low = model_str.lower()
+    m = re.search(r"[-_]b(\d+)(?:$|[-_/])", low)
+    if m:
+        bs = int(m.group(1))
+        if bs >= 2:
+            # DFlash uses 1 anchor + (block_size - 1) mask tokens; DSpark predicts full block.
+            return bs if "dspark" in low else (bs - 1)
+    try:
+        from transformers import AutoConfig
+
+        cfg = AutoConfig.from_pretrained(model_str, trust_remote_code=False)
+        dcfg = getattr(cfg, "dflash_config", None) or {}
+        bs = dcfg.get("block_size", getattr(cfg, "block_size", None))
+        if bs is not None and int(bs) >= 2:
+            return int(bs) if "dspark" in low else (int(bs) - 1)
+    except Exception:
+        pass
+    if "dflash" in low:
+        return 15
+    if "dspark" in low:
+        return 16
     return None
 
 
@@ -324,6 +351,10 @@ def _build_vllm_speculator_configs() -> dict[str, type[Any]] | None:
             @classmethod
             def configure(cls, spec: Any) -> None:
                 opts = dict(getattr(spec, "speculator_options", None) or {})
+                if getattr(spec, "num_speculative_tokens", None) is None and getattr(spec, "model", None):
+                    inferred = _infer_parallel_num_spec_tokens(str(spec.model))
+                    if inferred is not None:
+                        spec.num_speculative_tokens = inferred
                 _maybe_enable_fp8_draft(spec, opts, default_on=False)
                 super().configure(spec)
                 _maybe_enable_adaptive_verification(spec, opts, default_on=False)
@@ -347,6 +378,10 @@ def _build_vllm_speculator_configs() -> dict[str, type[Any]] | None:
             @classmethod
             def configure(cls, spec: Any) -> None:
                 opts = dict(getattr(spec, "speculator_options", None) or {})
+                if getattr(spec, "num_speculative_tokens", None) is None and getattr(spec, "model", None):
+                    inferred = _infer_parallel_num_spec_tokens(str(spec.model))
+                    if inferred is not None:
+                        spec.num_speculative_tokens = inferred
                 _maybe_enable_fp8_draft(spec, opts, default_on=False)
                 super().configure(spec)
                 _maybe_enable_adaptive_verification(spec, opts, default_on=False)
@@ -480,11 +515,16 @@ def _build_vllm_speculator_configs() -> dict[str, type[Any]] | None:
                 return
 
             # Case 4: Auto-detect draft checkpoint family via vLLM's native detector!
-            # DFlash/DSpark resolve num_speculative_tokens from their checkpoint block size;
+            # DFlash/DSpark infer num_speculative_tokens from their checkpoint block size;
             # EAGLE/MTP/standalone draft models default to K=8 if the user omitted it.
             likely_parallel = ("dflash" in model_lower) or ("dspark" in model_lower)
-            if getattr(spec, "num_speculative_tokens", None) is None and not likely_parallel:
-                spec.num_speculative_tokens = 8
+            if getattr(spec, "num_speculative_tokens", None) is None:
+                if likely_parallel:
+                    inferred_k = _infer_parallel_num_spec_tokens(model_str)
+                    if inferred_k is not None:
+                        spec.num_speculative_tokens = inferred_k
+                else:
+                    spec.num_speculative_tokens = 8
 
             # Pre-enable SM89 FP8 when checkpoint name indicates EAGLE/EAGLE-3 so
             # DraftModelSpeculatorConfig builds the draft ModelConfig once with FP8.
