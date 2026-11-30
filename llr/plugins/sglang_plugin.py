@@ -502,7 +502,7 @@ class SGLang2DTreeLLRController:
         ctx = self.proposer._requests.get(rid)
         if ctx is None:
             return False
-        if ctx.pending_spine is not None and len(ctx.pending_spine.tokens) >= 2:
+        if ctx.pending_spine is not None and ctx.pending_spine.total_len >= 2:
             return True
         props = ctx.suffix_idx.query(
             int(root_tok),
@@ -722,7 +722,7 @@ class SGLang2DTreeLLRController:
                 mask_mode=mask_mode,
                 mask_buf=mask_buf,
             )
-            eff_spec_steps = max(self.base_spec_steps, int(packed["max_depth"]))
+            eff_spec_steps = min(D - 1, max(self.base_spec_steps, int(packed["max_depth"])))
 
             verify_input = self._make_eagle_verify_input(
                 draft_token=packed["draft_token"],
@@ -803,7 +803,7 @@ class SGLang2DTreeLLRController:
             mask_mode=mask_mode,
             mask_buf=mask_buf,
         )
-        eff_spec_steps = max(self.base_spec_steps, int(packed["max_depth"]))
+        eff_spec_steps = min(D - 1, max(self.base_spec_steps, int(packed["max_depth"])))
         _set_tree_fields(verify_input, packed, eff_spec_steps)
         self._last_verify_spec_steps = eff_spec_steps
 
@@ -901,7 +901,7 @@ class SGLang2DTreeLLRController:
 
         D = self.draft_token_num
         bs = len(self._pending_rids)
-        captured_argmax: list[list[int]] | None = None
+        captured_argmax_gpu: torch.Tensor | None = None
 
         # Temporarily intercept `eagle_sample` in `eagle_worker_common` (if imported)
         # to read full target argmax across all bs * D nodes before compaction!
@@ -917,7 +917,7 @@ class SGLang2DTreeLLRController:
                 *s_args: Any,
                 **s_kwargs: Any,
             ) -> Any:
-                nonlocal captured_argmax
+                nonlocal captured_argmax_gpu
                 nl = getattr(logits_output, "next_token_logits", None)
                 if (
                     nl is not None
@@ -926,8 +926,9 @@ class SGLang2DTreeLLRController:
                     and getattr(getattr(v_batch, "sampling_info", None), "is_all_greedy", False)
                 ):
                     with torch.no_grad():
-                        captured_argmax = (
-                            torch.argmax(nl, dim=-1).reshape(bs, D).detach().cpu().tolist()
+                        # Keep on GPU until orig_verify returns to avoid a mid-step D2H sync stall.
+                        captured_argmax_gpu = (
+                            torch.argmax(nl, dim=-1).to(torch.int32).reshape(bs, D)
                         )
                 return orig_eagle_sample(verify_input, v_batch, logits_output, *s_args, **s_kwargs)
 
@@ -938,6 +939,10 @@ class SGLang2DTreeLLRController:
         finally:
             if ewc_mod is not None and orig_eagle_sample is not None:
                 ewc_mod.eagle_sample = orig_eagle_sample  # type: ignore[union-attr]
+
+        captured_argmax: list[list[int]] | None = (
+            captured_argmax_gpu.detach().cpu().tolist() if captured_argmax_gpu is not None else None
+        )
 
         accept_lens_t = getattr(batch_output, "accept_lens", None)
         next_tok_t = getattr(batch_output, "next_token_ids", None)

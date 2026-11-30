@@ -362,3 +362,77 @@ def test_sglang_v2_eagle_worker_v2_fastpath_and_verify_mask_inplace() -> None:
     worker_v2.clear_cache_pool()
     assert worker_v2.cleared == 1
     hook.uninstall()
+
+
+def test_sglang_2d_counterfactual_spine_graft_and_mixed_batch_full_mask() -> None:
+    """Regression test: real CounterfactualSpine (`total_len`) + heterogeneous B=3 mixed batch."""
+    from llr.spine import CounterfactualSpine, CounterfactualStep
+
+    D = 20
+    worker = _MockEagleWorker(steps=4, topk=4, draft_tokens=D)
+    hook = install_sglang_llr_hook(worker, max_fastpath_depth=14)
+    assert hook.controller is not None
+
+    # Req 0: strong verbatim Fast-Path match (seq_len=21)
+    span = list(range(10, 26))
+    p0 = span + [50, 51, 10, 11, 12]
+    req0 = _MockReq("mix-fp", p0, [13])
+
+    # Req 1: novel prompt with a real harvested CounterfactualSpine (seq_len=11)
+    p1 = [300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310]
+    req1 = _MockReq("mix-spine", p1, [311])
+
+    # Req 2: purely novel prompt, no suffix & no spine -> untouched EAGLE-3 (seq_len=7)
+    p2 = [400, 401, 402, 403, 404, 405, 406]
+    req2 = _MockReq("mix-novel", p2, [407])
+
+    worker.forward_target_extend(SimpleNamespace(reqs=[req0, req1, req2]))
+
+    # Attach a real CounterfactualSpine to req1 to exercise `_has_high_signal_graft_candidate`
+    ctx1 = hook.controller.proposer._requests["mix-spine"]
+    ctx1.pending_spine = CounterfactualSpine(
+        parent_token=310,
+        rejected_token=350,
+        accepted_token=311,
+        steps=[
+            CounterfactualStep(token_id=351, q_probs=None, entropy=0.1, matched_draft=True),
+            CounterfactualStep(token_id=352, q_probs=None, entropy=0.1, matched_draft=True),
+            CounterfactualStep(token_id=353, q_probs=None, entropy=0.1, matched_draft=True),
+        ],
+        matched_len=3,
+    )
+
+    seq_lens = [len(p0), len(p1), len(p2)]
+    dec_batch = SimpleNamespace(
+        reqs=[req0, req1, req2],
+        forward_mode=_MockForwardMode(idle=False),
+        sampling_info=SimpleNamespace(is_all_greedy=True, penalizer_orchestrator=None),
+        has_grammar=False,
+        spec_info=SimpleNamespace(verified_id=torch.tensor([13, 311, 407], dtype=torch.long)),
+        seq_lens=torch.tensor(seq_lens, dtype=torch.int32),
+        seq_lens_cpu=torch.tensor(seq_lens, dtype=torch.int32),
+    )
+
+    vi = worker.draft(dec_batch)
+    # Mixed batch: EAGLE-3 runs for req1+req2, req0 upgraded to deep Fast-Path, req1 grafted with spine!
+    assert worker.orig_draft_calls == 1
+    assert hook.controller.stats["fast_path_reqs"] == 1
+    assert hook.controller.stats["grafted_reqs"] == 1
+    assert vi.spec_steps >= 10
+    toks_rows = vi.draft_token.reshape(3, D).tolist()
+    # Req 0 has deep Fast-Path continuation [13, 14, 15, ...]
+    assert toks_rows[0][0] == 13 and toks_rows[0][1] == 14 and toks_rows[0][2] == 15
+    # Req 1 preserves EAGLE-3 core [901..904] AND grafts counterfactual spine [350, 351, 352, 353]!
+    assert 901 in toks_rows[1] and 902 in toks_rows[1]
+    assert 351 in toks_rows[1] and 352 in toks_rows[1]
+    # Verify exact heterogeneous FULL_MASK length and per-request prefix/tree slices
+    expected_mask_len = sum((L + D) * D for L in seq_lens)
+    assert vi.custom_mask.numel() == expected_mask_len
+    off = 0
+    for L in seq_lens:
+        span_len = (L + D) * D
+        m = vi.custom_mask[off : off + span_len].view(D, L + D)
+        assert bool(m[:, :L].all())
+        assert bool(m[0, L + 0])
+        off += span_len
+    hook.uninstall()
