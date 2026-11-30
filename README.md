@@ -8,9 +8,9 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.1%2B-EE4C2C.svg)](https://pytorch.org/)
 [![Lossless](https://img.shields.io/badge/Distribution-Filtration--Exact_(Thm._1)-16a34a.svg)](#mathematical-losslessness)
-[![Tests](https://img.shields.io/badge/Tests-60%2F60_PyTest_%2B_16%2F16_Basalt%2FStrata_C%2B%2B20%2FCUDA-2563eb.svg)](#mathematical-losslessness)
-[![vLLM](https://img.shields.io/badge/vLLM_V1_Plugin-method%3D%22llr%22_%2F_%22llr__eagle3%22_(Zero--Patch)-059669.svg)](#1-one-click-official-vllm-v1-plugin--sglang-2d-tree-cli-zero-patches)
-[![SGLang](https://img.shields.io/badge/SGLang_2D--Tree-llr--sglang--serve_(Zero--Patch)-0284c7.svg)](#1-one-click-official-vllm-v1-plugin--sglang-2d-tree-cli-zero-patches)
+[![Tests](https://img.shields.io/badge/Tests-62%2F62_PyTest_%2B_16%2F16_Basalt%2FStrata_C%2B%2B20%2FCUDA-2563eb.svg)](#mathematical-losslessness)
+[![vLLM](https://img.shields.io/badge/vLLM_V1_Plugin-method%3D%22llr%22_%2F_%22llr__eagle3%22_(Zero--Patch)-059669.svg)](#1-one-click-third-party-vllm-v1-plugin--sglang-2d-tree-cli-zero-patches)
+[![SGLang](https://img.shields.io/badge/SGLang_2D--Tree-llr--sglang--serve_(Zero--Patch)-0284c7.svg)](#1-one-click-third-party-vllm-v1-plugin--sglang-2d-tree-cli-zero-patches)
 
 </div>
 
@@ -33,14 +33,14 @@
 
 ## Key Highlights (All Real-GPU Measured & Lossless Audited)
 
-- **One-Click Official vLLM V1 General Plugin (`method="llr"` v2 & `"llr_eagle3"` v3) & One-Click Zero-Patch SGLang 2D-Tree CLI (`llr-sglang-serve`)**:
-  - **vLLM V1 (`vllm>=0.34.0`, zero patches, `~4 MiB` extra GPU Triton state)**:
-    - **Zero-Extra-VRAM `method="llr"` v2**: outperforms **BOTH** stock vLLM `AR` AND stock vLLM's built-in GPU `suffix` across **all 8/8 `(GPU, Batch)` cells** ($B \in \{1,4,8,16\}$, cold-corpus reset per `B`, every 95% CI strictly `> 1.000×`): **L4 `Qwen3-8B` BF16** `+7.2%` to **`+11.4%`** over `suffix` (`1.99×` to `1.14×` AR, `-10.2%` P95 at `B=16` where `ngram` crashes to `0.85×`); **RTX 4080 `Qwen3-1.7B` BF16** `+5.2%` to **`+7.5%`** over `suffix` (`206.9 → 1447.3 tok/s`, **`32/32` exact** at `B=1,4`).
-    - **Neural Hybrid `method="llr_eagle3"` v3 (automatic SM89 FP8 draft quantization on an untouched BF16 target + zero-decode Fast-Path + 4-step graph + mid-chain Suffix/Corpus/Bank, `l4_vllm_eagle3_v3.json`)**: accelerates stock vLLM `eagle3` on L4 by **`+24.1%`** overall at `B=1` (`37.1 → 46.0 tok/s`, CI `[+16.3%, +34.3%]`, **`+20.7%`** vs tuned `K=5`, **`32/32` exact parity**, **wins ALL 4/4 domains**: Code-Edit `+50.1%`, Structured JSON `+72.0%` & **`92.2 tok/s = 2.01×`** at `K=16`, CodeGen `+14.2%`, GSM8K `+5.5%`), **`+12.7%`** at `B=4` (`-22.4%` P95), and **`+16.7%`** (`163.8 → 191.0 tok/s`, `+13.4%` vs `K=5`) at `B=8`!
-    - **Workspace Repo-Corpus Coding (`llr-index-repo`, `l4_vllm_repo_corpus.json`)**: indexing 30 real `llr/` Python files (127K tokens in `0.54s`) drives `llr_eagle3` v3 (`K=16`) to **`117.3 tok/s` (`3.73×`, `τ=10.83`, `-67.2%` P95, `repo_edit 130.3 = 4.27×`)** at `B=1`, **`267.6 tok/s` (`2.87×`)** at `B=4`, and **`354.7 tok/s` (`2.17×`)** at `B=8` — with **`16/16 (100%)` exact parity** at `B=1,4`!
-  - **SGLang 2D-Tree LLR (`llr-sglang-serve` on unmodified `sglang==0.5.23` `EAGLEWorkerV2`, `D=32`, zero patches, `l4_sglang_2d_tree_bench.json` & `l4_sglang_2d_repo_corpus.json`)**:
-    - **Cold-Corpus 32-Prompt Mixed Suite**: Zero-Draft depth-24 2D Suffix Fast-Path + zero-sync fast-reject passthrough + high-signal 2D grafting lifts stock SGLang 2D EAGLE-3 to **`50.2 tok/s` (`3.01×` AR, `+19.9%` vs `e3`, `+19.8%` vs overlap, Structured JSON `94.1 tok/s = 2.12×`, Code-Edit `57.2 tok/s = +58.5%`)** at `B=1`, `115.0 tok/s` (`+1.6%` / `-5.3%` P95) at `B=4`, and **`174.2 tok/s` (`+5.8%` vs `e3`, `+6.9%` vs overlap)** at `B=8`!
-    - **Workspace Repo-Corpus Coding (`--repo`, 32 `llr/` files = 143K tokens indexed in `0.63s`)**: **`132.3 tok/s` (`4.13×` vs `e3` / `4.10×` vs overlap, `τ=12.79`, `repo_edit 149.6 tok/s = 4.72×`, `-67.4%` P95)** at `B=1`, **`262.3 tok/s` (`2.66×`, `-58.8%` P95)** at `B=4`, and **`328.9 tok/s` (`3.17×`, `-68.1%` P95)** at `B=8` — **`16/16 (100%)` exact parity** at `B=1,4`!
+- **One-Click Third-Party vLLM V1 General Plugin (`method="llr"` v2 & `"llr_eagle3"` v3) & Zero-Patch SGLang 2D-Tree CLI (`llr-sglang-serve`)**:
+  - **vLLM V1 (`vllm>=0.34.0`, zero patches, `~4 MiB` GPU Triton state)**:
+    - **No-Draft-Model `method="llr"` v2 (Offline Waves + Live Online Poisson)**: outperforms **BOTH** stock vLLM `AR` AND built-in GPU `suffix` across **all 8/8 `(GPU, Batch)` offline-wave cells** ($B \in \{1,4,8,16\}$, cold-corpus reset per `B`, every 95% CI `> 1.000×`): **L4 `Qwen3-8B` BF16** `+7.2%` to **`+11.4%`** over `suffix` (`1.99×` to `1.14×` AR, `-10.2%` P95 at `B=16` where `ngram` crashes to `0.85×`); **RTX 4080 `Qwen3-1.7B` BF16** `+5.2%` to **`+7.5%`** over `suffix` (`206.9 → 1,447.3 tok/s`, **`32/32` exact** at `B=1,4`). Under **live online continuous-arrival Poisson HTTP/SSE streaming** (`vllm serve`, 64 reqs, 4 tenants, `l4_vllm_online_poisson.json`), `llr_shared_k8` achieves **`1.116×`** ($\lambda{=}2.0$) and **`1.186×`** ($\lambda{=}4.0$, **`-63.7%` TTFT P50**, `+12.1%` sustained tok/s) paired E2E speedups over `suffix_k8` (while `llr_isolated_k8` explicitly quantifies the `0.545×–0.671×` privacy cost of strict cross-tenant isolation).
+    - **Neural Hybrid `method="llr_eagle3"` v3 (`l4_vllm_eagle3_v3.json` & `l4_vllm_online_poisson.json`)**: combines algorithmic Fast-Path + 4-step graph + mid-chain extension (`+17.6% / +5.0% / +10.3%` in BF16) with automatic SM89 FP8 draft quantization on an untouched BF16 target (`+5.5% / +7.3% / +5.7%` marginal), accelerating cold L4 `eagle3` (`K=8`) by **`+24.1%`** at `B=1` (`37.1 → 46.0 tok/s`, CI `[+16.3%, +34.3%]`, `+20.7%` vs `K=5`, `32/32` exact parity, wins 4/4 domains; JSON `92.2 tok/s = 2.01×` at `K=16`), **`+12.7%`** at `B=4` (`-22.4%` P95; `+6.6% [-0.6%, +13.2%]` vs `K=5`), and **`+16.7%`** at `B=8` (`+13.4%` vs `K=5`; median TTFT `+52 ms` at `B=4,8`). In live Poisson serving with strict tenant isolation (`VLLM_LLR_TENANT_ISOLATION=1`), `llr_eagle3_v3_k8` beats `eagle3_k8` at both rates (**`1.136×` / `1.127×`**, `-73.9%` TTFT P95 at $\lambda{=}4.0$) and beats tuned `eagle3_k5` at $\lambda{=}2.0$ (**`1.045×`**, fastest of all 6 modes).
+  - **SGLang 2D-Tree LLR (`llr-sglang-serve` on unmodified `sglang==0.5.23` `EAGLEWorkerV2`, `D=32`, zero patches)**:
+    - **Cold-Corpus 32-Prompt Suite (`l4_sglang_2d_tree_bench.json`)**: Zero-Draft depth-24 2D Suffix Fast-Path + zero-sync novel passthrough + high-signal 2D grafting lifts stock SGLang 2D EAGLE-3 to **`50.2 tok/s` (`3.01×` AR, `+19.9%` `[+9.6%, +35.1%]` vs `e3`, JSON `94.1 tok/s = 2.12×`, Code-Edit `57.2 tok/s = +58.5%`)** at `B=1`, with positive point estimates (crossing-zero CIs) at `B=4` (`115.0`, `+1.6%`) and `B=8` (`174.2`, `+5.8%` / `+6.9%` vs overlap).
+  - **Held-Out Third-Party `starlette 1.10.0` Attribution & Executable AST Patch Verification (`l4_vllm_heldout_starlette.json` & `l4_sglang_heldout_starlette.json`)**:
+    - Indexing 36 held-out `starlette` Python files (`58,877` corpus tokens scanned+tokenized in **`269–278 ms`**) across 16 AST-extracted edit prompts (`max_tokens=320`), **every mode achieves `16/16` AST syntax validity, `16/16` executable patch pass, `16/16` natural EOS completion, and `16/16 (100%)` exact parity**: vLLM `llr_eagle3` hits **`113.4 tok/s` (`3.30×`)** at `B=1` and **`406.0 tok/s` (`4.65×`)** at `B=4`; SGLang 2D-Tree LLR hits **`118.9 tok/s` (`3.30×`)** at `B=1` and **`284.6 tok/s` (`3.01×`, `+7.6%` vs `nocorpus`, `+4.0%` vs `repo_nograft`)** at `B=4`. Controlled attribution confirms that on verbatim in-prompt edits, Prompt/Suffix Fast-Path drives nearly the entire `3.3×–5.2×` speedup over neural EAGLE-3 (same-repo GPU `suffix_repo_k16` reaches `114.2 / 450.3 tok/s`).
 
 - **Up to `112.33 tok/s` (`7.80×` vs BF16 AR / `2.45×` vs same-precision W4A16 AR / `1.46×` vs W4A16 E3-Tree) on a single NVIDIA L4 (`Qwen3-8B`) in just `5.73 GiB` total VRAM** (`0/48` audit errors!):
   - Stacking our zero-dependency **Target Operator Fusion** (`F.rms_norm` + `Fused QKV` + `Fused GateUp` + single-pass HBM **Triton SwiGLU**) + **Single-Weight-Read Split-K W4A16 INT4** + **Rowwise FP8 `lm_head`** + **LLR Ultra** (`LLRConfig.ultra()`) slashes `Q=1` pass time from `68.94 → 20.65 ms` and `B=48` from `85.92 → 40.13 ms`:
@@ -97,15 +97,15 @@ cd LLR
 pip install -e ".[dev,bench]"
 ```
 
-> **Note on Consumer 12 GiB GPUs & Platform Support (Verified on Physical RTX 4080 Laptop 12 GiB):** On **Linux / WSL2** with Triton (`triton>=3.0`), you can use EITHER the **one-click vLLM V1 plugin** (`method="llr"`, `197.0 → 1,350.4 tok/s` across `B=1..16` on `Qwen3-1.7B`) OR our standalone **Triton Split-K W4A16 INT4 (`--quant int4`)** engine (`Qwen3-8B` + `EAGLE-3` fits in **`5.09 → 6.19 GiB` alloc** with `>4.5 GiB` headroom, reaching **`125.54 tok/s`** short / **`162.51 tok/s`** edit / **`342.4 tok/s`** peak JSON!). On **native Windows** without Triton (`triton=False`), use **`--quant fp8`** (native cuBLASLt `torch._scaled_mm`, `8.27 → 9.39 GiB` alloc, `11.95 GiB` peak host RSS), reaching **`77.61 tok/s`** (`3.39×` AR, `+27.1%` vs E3-Tree; **`100.82 tok/s`** edit/struct). `llr-serve` supports **real OpenAI SSE streaming (`"stream": true`)**, **per-tenant corpus isolation (`X-LLR-Tenant`)**, and **bounded global FIFO corpus eviction**.
+> **Note on Consumer 12 GiB GPUs & Platform Support (Verified on Physical RTX 4080 Laptop 12 GiB):** On **Linux / WSL2** with Triton (`triton>=3.0`), you can use EITHER the **third-party vLLM V1 plugin** (`method="llr"`, `206.9 → 1,447.3 tok/s` across offline waves `B=1..16` on `Qwen3-1.7B`) OR our standalone **Triton Split-K W4A16 INT4 (`--quant int4`)** engine (`Qwen3-8B` + `EAGLE-3` fits in **`5.09 → 6.19 GiB` alloc** with `>4.5 GiB` headroom, reaching **`125.54 tok/s`** short / **`162.51 tok/s`** edit / **`342.4 tok/s`** peak JSON!). On **native Windows** without Triton (`triton=False`), use **`--quant fp8`** (native cuBLASLt `torch._scaled_mm`, `8.27 → 9.39 GiB` alloc, `11.95 GiB` peak host RSS), reaching **`77.61 tok/s`** (`3.39×` AR, `+27.1%` vs E3-Tree; **`100.82 tok/s`** edit/struct). `llr-serve` supports **UTF-8 multi-byte-safe OpenAI SSE streaming (`"stream": true`)**, **per-tenant corpus isolation (`X-LLR-Tenant`)**, and **bounded global FIFO corpus eviction**.
 
-### 1. One-Click Official vLLM V1 Plugin & SGLang 2D-Tree CLI (Zero Patches)
+### 1. One-Click Third-Party vLLM V1 Plugin & SGLang 2D-Tree CLI (Zero Patches)
 
 ```bash
 # Works on stock vLLM >= 0.34.0 AND stock SGLang >= 0.5.10 / 0.5.23+ with ZERO source patches:
 pip install -e .
 
-# Option A — vLLM V1 Zero-Extra-VRAM GPU LLR (works on ANY LLM):
+# Option A — vLLM V1 No-Draft-Model GPU LLR (~4 MiB Triton state, works on ANY LLM):
 vllm serve Qwen/Qwen3-8B \
     --speculative-config '{"method": "llr", "num_speculative_tokens": 8}'
 
@@ -268,11 +268,11 @@ Comparing **Native Windows (`triton=False`)**, **WSL2 Linux (`triton=True`, Spli
 
 *\*Windows `Qwen3-8B` FP8 `14.98 GiB` peak alloc occurs only during unchunked 4K AR prefill (WDDM shared-RAM spill); WSL2 Triton Split-K W4A16 INT4 eliminates WDDM spill completely (`5.09 GiB` target, `6.19 GiB` after graphs, `7.48 GiB` peak across 4K, leaving `>4.5 GiB` headroom) and runs **3.0× faster AR** and **+62% faster Full LLR** on the exact same physical GPU!*
 
-### E. Stock Unpatched vLLM V1 Continuous Batching (`B = 1, 4, 8, 16`, Cold-Corpus Reset per `B`)
+### E. Stock Unpatched vLLM V1 Offline Waves (`B = 1..16`), Live Online Poisson SSE, & Held-Out `starlette 1.10.0`
 
-Evaluated on stock `vllm==0.34.0` (`scripts/run_vllm_concurrent_bench.py`, commit `e41152a`, 32 balanced prompts across Code-Edit / Structured JSON / CodeGen / GSM8K, `max_tokens=160`, `enable_prefix_caching=False`, cold-corpus `reset_state()` before every `B`):
+Offline cold-corpus waves on stock `vllm==0.34.0` (`scripts/run_vllm_concurrent_bench.py`, 32 balanced prompts, `max_tokens=160`, `enable_prefix_caching=False`, cold-corpus `reset_state()` before every `B`):
 
-| GPU & Model | Batch `B` | Stock vLLM `AR` | `ngram` / `e3_5` | Base (`suffix` / `eagle3`) | **One-Click LLR v2 (Ours)** | vs `AR` (or `e3_5`) | vs Base (95% CI) | E2E P95 (`Base → LLR`) |
+| GPU & Model | Batch `B` | Stock vLLM `AR` | `ngram` / `e3_5` | Base (`suffix` / `eagle3`) | **One-Click LLR v2/v3 (Ours)** | vs `AR` (or `e3_5`) | vs Base (95% CI) | E2E P95 (`Base → LLR`) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **NVIDIA L4** (`Qwen3-8B` BF16, `llr` `K=8`) | `1` | `16.6` | `22.0` | `30.8` (`τ=1.99`) | **`33.0`** (`τ=2.14`) | **`1.99×`** (4/4 dom.) | **`+7.2%`** `[+4.3%, +9.7%]` | `8.04s → 7.32s` (`-9.0%`) |
 | **NVIDIA L4** (`Qwen3-8B` BF16, `llr` `K=8`) | `4` | `50.9` | `49.1` (`0.97×`) | `60.7` (`τ=1.99`) | **`66.7`** (`τ=2.16`) | **`1.31×`** (8/8 wav.) | **`+10.0%`** `[+7.2%, +12.9%]` | `9.18s → 8.37s` (`-8.8%`) |
@@ -282,16 +282,18 @@ Evaluated on stock `vllm==0.34.0` (`scripts/run_vllm_concurrent_bench.py`, commi
 | **RTX 4080** (`Qwen3-1.7B` BF16, `llr` `K=8`) | `4` | `342.4` | `341.6` (`1.00×`) | `431.1` (`τ=1.92`) | **`463.5`** (`τ=2.06`) | **`1.35×`** (`32/32` ex.) | **`+7.5%`** `[+4.7%, +9.9%]` | `1317 → 1234 ms` (`-6.3%`) |
 | **RTX 4080** (`Qwen3-1.7B` BF16, `llr` `K=8`) | `8` | `666.7` | `628.4` (`0.95×`) | `780.0` (`τ=1.89`) | **`820.4`** (`τ=2.04`) | **`1.23×`** `[1.21, 1.28]` | **`+5.2%`** `[+1.0%, +8.7%]` | `1433 → 1349 ms` (`-5.9%`) |
 | **RTX 4080** (`Qwen3-1.7B` BF16, `llr` `K=8`) | **`16`** | `1256.6` | `1063.5` (`0.85×`) | `1353.6` (`τ=1.88`) | **`1447.3`** (`τ=2.03`) | **`1.15×`** `[1.14, 1.17]` | **`+6.9%`** `[+6.1%, +7.8%]` | `1623 → 1529 ms` (`-5.8%`) |
-| **NVIDIA L4** (`Qwen3-8B+E3`, **`llr_eagle3`** `K=8, e=4`) | **`1`** | `16.6` | `38.2` (`e3_5`) | `37.0` (`e3_8`, `τ=3.36`) | **`43.8`** (`τ=3.34`) | **`+14.7%`** vs `e3_5` | **`+18.5%`** `[+10.7%, +28.2%]` (`+44.9%` CE / `+66.9%` JSON) | `5.68s → 4.98s` (`-12.3%`) |
-| **NVIDIA L4** (`Qwen3-8B+E3`, **`llr_eagle3`** `K=16, e=4`) | **`1`** | `16.6` | `28.8` (`e3_16`) | `37.0` (`e3_8`, `τ=3.36`) | **`42.8`** (`τ=3.57`) | **`+48.6%`** vs `e3_16` | **`+15.9%`** `[+6.7%, +28.3%]` (**`+95.3%` / `89.8` JSON**, `+50.5%` CE) | `5.68s → 5.35s` |
-| **NVIDIA L4** (`Qwen3-8B+E3`, **`llr_eagle3`** `K=8, e=4`) | `4` | `50.9` | `96.2` (`e3_5`) | `90.5` (`e3_8`, `τ=3.36`) | **`95.8`** (`τ=3.36`) | `-0.4%` vs `e3_5` | `+5.9%` `[-1.5%, +12.6%]` | `7.08s → 5.88s` (`-16.9%`) |
-| **NVIDIA L4** (`Qwen3-8B+E3`, **`llr_eagle3`** `K=8, e=4`) | **`8`** | `99.6` | `168.6` (`e3_5`) | `164.0` (`e3_8`, `τ=3.33`) | **`181.7`** (`τ=3.38`) | **`+7.8%`** vs `e3_5` | **`+10.8%`** `[+8.0%, +13.8%]` (4/4 waves) | `6.46s → 5.91s` (`-8.5%`) |
+| **NVIDIA L4** (`Qwen3-8B+E3`, **`llr_eagle3` v3** `K=8`) | **`1`** | `16.6` | `38.1` (`e3_5`) | `37.1` (`e3_8`, `τ=3.38`) | **`46.0`** (`τ=3.35`, `32/32`) | **`+20.7%`** `[+12.9,+30.8]` | **`+24.1%`** `[+16.3%, +34.3%]` (4/4 dom.) | `5.59s → 4.74s` (`-15.3%`) |
+| **NVIDIA L4** (`Qwen3-8B+E3`, **`llr_eagle3` v3** `K=16`) | **`1`** | `16.6` | `43.6` (BF16) | `37.1` (`e3_8`, `τ=3.38`) | **`44.1`** (`τ=3.51`, `25/32`) | **`2.01×` JSON** (`92.2`) | **`+19.0%`** `[+9.8%, +32.5%]` | `5.59s → 5.23s` (`-6.5%`) |
+| **NVIDIA L4** (`Qwen3-8B+E3`, **`llr_eagle3` v3** `K=8`) | `4` | `50.9` | `96.1` (`e3_5`) | `90.9` (`e3_8`, `τ=3.36`) | **`102.4`** (`τ=3.37`, `29/32`) | `+6.6%` `[-0.6,+13.2]` | **`+12.7%`** `[+3.6%, +20.7%]` | `7.08s → 5.49s` (`-22.4%`) |
+| **NVIDIA L4** (`Qwen3-8B+E3`, **`llr_eagle3` v3** `K=8`) | **`8`** | `99.6` | `168.4` (`e3_5`) | `163.8` (`e3_8`, `τ=3.37`) | **`191.0`** (`τ=3.37`) | **`+13.4%`** `[+11.8,+15.6]` | **`+16.7%`** `[+11.6%, +20.0%]` | `6.45s → 5.77s` (`-10.6%`) |
+
+*(See [integrations/serving/README.md](integrations/serving/README.md) for the full **Live Online Poisson Multi-Tenant HTTP/SSE** table (`l4_vllm_online_poisson.json`) and the **Held-Out Third-Party `starlette 1.10.0` Attribution & Executable AST Patch** table (`l4_vllm_heldout_starlette.json`, `l4_sglang_heldout_starlette.json`).)*
 
 ---
 
 ## Mathematical Losslessness
 
-Run the complete **53-test** Python verification suite (including all 4 stochastic counterexamples—saturated budgets, 3-round cross-round `INS`/`SUB` collision, and tight-budget best-first beam overlay chronological replay—greedy exact-tie `torch.argmax` parity across FP32/BF16, non-injective EAGLE-3 `d2t` `scatter_add_` parity, Target-First reference verifier parity, disabled-regraft 0-extraction & eager fallback `max_nodes` budget tests, bounded FIFO `CorpusSuffixIndex` eviction, per-tenant isolation & real SSE streaming tests, zero-patch `vllm.general_plugins` registration tests, `--max-cache-len` propagation & SM89 CPU-staged FP8 tests, 30,000-trial 6-regime all-lineage $\chi^2$ audit, and 20,001-tree Proposition 1 verification) locally (CPU or CUDA):
+Run the complete **62-test** Python verification suite (including all 4 stochastic counterexamples—saturated budgets, 3-round cross-round `INS`/`SUB` collision, and tight-budget best-first beam overlay chronological replay—greedy exact-tie `torch.argmax` parity across FP32/BF16, non-injective EAGLE-3 `d2t` `scatter_add_` parity, Target-First reference verifier parity, disabled-regraft 0-extraction & eager fallback `max_nodes` budget tests, bounded FIFO `CorpusSuffixIndex` eviction, per-tenant isolation & UTF-8 multi-byte-safe SSE streaming tests, third-party `vllm.general_plugins` and SGLang 2D-Tree runtime hook tests, AST repository prompt & executable patch verifier tests, `--max-cache-len` propagation & SM89 CPU-staged FP8 tests, 30,000-trial 6-regime all-lineage $\chi^2$ audit, and 20,001-tree Proposition 1 verification) locally (CPU or CUDA):
 
 ```bash
 pytest -v

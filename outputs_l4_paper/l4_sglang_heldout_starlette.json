@@ -1,0 +1,1586 @@
+{
+  "provenance": {
+    "git_commit": "08e93d943b4fdad25d2fbf530d48efc7ab94d5b6",
+    "git_dirty": false,
+    "timestamp_utc": "2026-11-30T13:34:24Z",
+    "engine": "sglang",
+    "gpu_name": "NVIDIA L4",
+    "model_id": "Qwen/Qwen3-8B",
+    "hf_model_revision": "b968826d9c46dd6066d109eabc6255188de91218",
+    "eagle3_model": "Tengyunw/qwen3_8b_eagle3",
+    "heldout_repo": "starlette",
+    "heldout_repo_version": "1.10.0",
+    "heldout_repo_files_indexed": 36,
+    "corpus_indexed_tokens": 58877,
+    "corpus_scan_and_tokenize_ms": 277.7,
+    "mean_prompt_input_tokens": 217.9,
+    "max_prompt_input_tokens": 296,
+    "max_tokens": 320,
+    "batch_sizes": [
+      1,
+      4
+    ]
+  },
+  "tasks": [
+    {
+      "id": "ho_rename_0",
+      "domain": "heldout_rename",
+      "rel_file": "_utils.py",
+      "func_name": "parse_host_header",
+      "task_kind": "rename_param",
+      "old_name": "host_header",
+      "new_name": "host_header_val",
+      "orig_stmts": 7
+    },
+    {
+      "id": "ho_addkw_0",
+      "domain": "heldout_addkw",
+      "rel_file": "_utils.py",
+      "func_name": "get_route_path",
+      "task_kind": "add_kwarg",
+      "added_kw": "strict_mode",
+      "orig_stmts": 7
+    },
+    {
+      "id": "ho_rename_1",
+      "domain": "heldout_rename",
+      "rel_file": "config.py",
+      "func_name": "get",
+      "task_kind": "rename_param",
+      "old_name": "key",
+      "new_name": "key_val",
+      "orig_stmts": 5
+    },
+    {
+      "id": "ho_addkw_1",
+      "domain": "heldout_addkw",
+      "rel_file": "config.py",
+      "func_name": "_perform_cast",
+      "task_kind": "add_kwarg",
+      "added_kw": "strict_mode",
+      "orig_stmts": 2
+    },
+    {
+      "id": "ho_rename_2",
+      "domain": "heldout_rename",
+      "rel_file": "datastructures.py",
+      "func_name": "make_absolute_url",
+      "task_kind": "rename_param",
+      "old_name": "base_url",
+      "new_name": "base_url_val",
+      "orig_stmts": 5
+    },
+    {
+      "id": "ho_addkw_2",
+      "domain": "heldout_addkw",
+      "rel_file": "datastructures.py",
+      "func_name": "setdefault",
+      "task_kind": "add_kwarg",
+      "added_kw": "strict_mode",
+      "orig_stmts": 6
+    },
+    {
+      "id": "ho_rename_3",
+      "domain": "heldout_rename",
+      "rel_file": "middleware/base.py",
+      "func_name": "send_no_error",
+      "task_kind": "rename_param",
+      "old_name": "message",
+      "new_name": "message_val",
+      "orig_stmts": 2
+    },
+    {
+      "id": "ho_addkw_3",
+      "domain": "heldout_addkw",
+      "rel_file": "middleware/cors.py",
+      "func_name": "send",
+      "task_kind": "add_kwarg",
+      "added_kw": "strict_mode",
+      "orig_stmts": 7
+    },
+    {
+      "id": "ho_rename_4",
+      "domain": "heldout_rename",
+      "rel_file": "middleware/errors.py",
+      "func_name": "format_line",
+      "task_kind": "rename_param",
+      "old_name": "index",
+      "new_name": "index_val",
+      "orig_stmts": 3
+    },
+    {
+      "id": "ho_addkw_4",
+      "domain": "heldout_addkw",
+      "rel_file": "middleware/errors.py",
+      "func_name": "generate_html",
+      "task_kind": "add_kwarg",
+      "added_kw": "strict_mode",
+      "orig_stmts": 8
+    },
+    {
+      "id": "ho_rename_5",
+      "domain": "heldout_rename",
+      "rel_file": "middleware/exceptions.py",
+      "func_name": "add_exception_handler",
+      "task_kind": "rename_param",
+      "old_name": "exc_class_or_status_code",
+      "new_name": "exc_class_or_status_code_val",
+      "orig_stmts": 1
+    },
+    {
+      "id": "ho_addkw_5",
+      "domain": "heldout_addkw",
+      "rel_file": "responses.py",
+      "func_name": "_handle_simple",
+      "task_kind": "add_kwarg",
+      "added_kw": "strict_mode",
+      "orig_stmts": 2
+    },
+    {
+      "id": "ho_rename_6",
+      "domain": "heldout_rename",
+      "rel_file": "responses.py",
+      "func_name": "_handle_single_range",
+      "task_kind": "rename_param",
+      "old_name": "send",
+      "new_name": "send_val",
+      "orig_stmts": 5
+    },
+    {
+      "id": "ho_addkw_6",
+      "domain": "heldout_addkw",
+      "rel_file": "routing.py",
+      "func_name": "request_response",
+      "task_kind": "add_kwarg",
+      "added_kw": "strict_mode",
+      "orig_stmts": 4
+    },
+    {
+      "id": "ho_rename_7",
+      "domain": "heldout_rename",
+      "rel_file": "routing.py",
+      "func_name": "replace_params",
+      "task_kind": "rename_param",
+      "old_name": "path",
+      "new_name": "path_val",
+      "orig_stmts": 4
+    },
+    {
+      "id": "ho_addkw_7",
+      "domain": "heldout_addkw",
+      "rel_file": "routing.py",
+      "func_name": "matches",
+      "task_kind": "add_kwarg",
+      "added_kw": "strict_mode",
+      "orig_stmts": 3
+    }
+  ],
+  "comparisons": {
+    "1": {
+      "sglang_eagle3_overlap": {
+        "agg_tps": 36.05,
+        "tau": 3.2997,
+        "e2e_p95_ms": 6821.55,
+        "syntax_valid": "16/16",
+        "patch_pass": "16/16",
+        "eos_complete": "16/16",
+        "vs_sglang_llr_2d_nocorpus": {
+          "ratio": 0.3008,
+          "ci95_low": 0.2498,
+          "ci95_high": 0.3599
+        },
+        "vs_sglang_llr_2d_repo_nograft": {
+          "ratio": 0.3087,
+          "ci95_low": 0.2562,
+          "ci95_high": 0.3705
+        }
+      },
+      "sglang_llr_2d_nocorpus": {
+        "agg_tps": 119.84,
+        "tau": 11.0087,
+        "e2e_p95_ms": 2005.69,
+        "syntax_valid": "16/16",
+        "patch_pass": "16/16",
+        "eos_complete": "16/16",
+        "vs_sglang_eagle3_overlap": {
+          "ratio": 3.3244,
+          "ci95_low": 2.7786,
+          "ci95_high": 4.0039
+        },
+        "vs_sglang_llr_2d_repo_nograft": {
+          "ratio": 1.0262,
+          "ci95_low": 0.9995,
+          "ci95_high": 1.0569
+        }
+      },
+      "sglang_llr_2d_repo_nograft": {
+        "agg_tps": 116.78,
+        "tau": 10.6822,
+        "e2e_p95_ms": 2141.74,
+        "syntax_valid": "16/16",
+        "patch_pass": "16/16",
+        "eos_complete": "16/16",
+        "vs_sglang_eagle3_overlap": {
+          "ratio": 3.2394,
+          "ci95_low": 2.6993,
+          "ci95_high": 3.9027
+        },
+        "vs_sglang_llr_2d_nocorpus": {
+          "ratio": 0.9745,
+          "ci95_low": 0.9462,
+          "ci95_high": 1.0005
+        }
+      },
+      "sglang_llr_2d_repo": {
+        "agg_tps": 118.91,
+        "tau": 10.9609,
+        "e2e_p95_ms": 2026.19,
+        "syntax_valid": "16/16",
+        "patch_pass": "16/16",
+        "eos_complete": "16/16",
+        "vs_sglang_eagle3_overlap": {
+          "ratio": 3.2985,
+          "ci95_low": 2.7546,
+          "ci95_high": 3.9721
+        },
+        "vs_sglang_llr_2d_nocorpus": {
+          "ratio": 0.9922,
+          "ci95_low": 0.9836,
+          "ci95_high": 0.9997
+        },
+        "vs_sglang_llr_2d_repo_nograft": {
+          "ratio": 1.0182,
+          "ci95_low": 0.9945,
+          "ci95_high": 1.0477
+        }
+      }
+    },
+    "4": {
+      "sglang_eagle3_overlap": {
+        "agg_tps": 94.68,
+        "tau": 3.2954,
+        "e2e_p95_ms": 7480.32,
+        "syntax_valid": "16/16",
+        "patch_pass": "16/16",
+        "eos_complete": "16/16",
+        "vs_sglang_llr_2d_nocorpus": {
+          "ratio": 0.3578,
+          "ci95_low": 0.2652,
+          "ci95_high": 0.5374
+        },
+        "vs_sglang_llr_2d_repo_nograft": {
+          "ratio": 0.3459,
+          "ci95_low": 0.2595,
+          "ci95_high": 0.4667
+        }
+      },
+      "sglang_llr_2d_nocorpus": {
+        "agg_tps": 264.66,
+        "tau": 11.057,
+        "e2e_p95_ms": 2575.68,
+        "syntax_valid": "16/16",
+        "patch_pass": "16/16",
+        "eos_complete": "16/16",
+        "vs_sglang_eagle3_overlap": {
+          "ratio": 2.7952,
+          "ci95_low": 1.861,
+          "ci95_high": 3.7706
+        },
+        "vs_sglang_llr_2d_repo_nograft": {
+          "ratio": 0.9668,
+          "ci95_low": 0.8655,
+          "ci95_high": 1.0885
+        }
+      },
+      "sglang_llr_2d_repo_nograft": {
+        "agg_tps": 273.75,
+        "tau": 10.7735,
+        "e2e_p95_ms": 2663.08,
+        "syntax_valid": "16/16",
+        "patch_pass": "16/16",
+        "eos_complete": "16/16",
+        "vs_sglang_eagle3_overlap": {
+          "ratio": 2.8913,
+          "ci95_low": 2.1427,
+          "ci95_high": 3.854
+        },
+        "vs_sglang_llr_2d_nocorpus": {
+          "ratio": 1.0344,
+          "ci95_low": 0.9187,
+          "ci95_high": 1.1555
+        }
+      },
+      "sglang_llr_2d_repo": {
+        "agg_tps": 284.65,
+        "tau": 10.9609,
+        "e2e_p95_ms": 2459.57,
+        "syntax_valid": "16/16",
+        "patch_pass": "16/16",
+        "eos_complete": "16/16",
+        "vs_sglang_eagle3_overlap": {
+          "ratio": 3.0065,
+          "ci95_low": 2.1454,
+          "ci95_high": 3.9451
+        },
+        "vs_sglang_llr_2d_nocorpus": {
+          "ratio": 1.0756,
+          "ci95_low": 0.9963,
+          "ci95_high": 1.1528
+        },
+        "vs_sglang_llr_2d_repo_nograft": {
+          "ratio": 1.0398,
+          "ci95_low": 0.9969,
+          "ci95_high": 1.0966
+        }
+      }
+    }
+  },
+  "parity": {
+    "B1": {
+      "sglang_llr_2d_nocorpus_vs_sglang_eagle3_overlap": {
+        "exact": 16,
+        "total": 16,
+        "exact_rate": 1.0,
+        "prefix_token_match_rate": 1.0,
+        "diffs": []
+      },
+      "sglang_llr_2d_repo_nograft_vs_sglang_eagle3_overlap": {
+        "exact": 16,
+        "total": 16,
+        "exact_rate": 1.0,
+        "prefix_token_match_rate": 1.0,
+        "diffs": []
+      },
+      "sglang_llr_2d_repo_vs_sglang_eagle3_overlap": {
+        "exact": 16,
+        "total": 16,
+        "exact_rate": 1.0,
+        "prefix_token_match_rate": 1.0,
+        "diffs": []
+      }
+    },
+    "B4": {
+      "sglang_llr_2d_nocorpus_vs_sglang_eagle3_overlap": {
+        "exact": 16,
+        "total": 16,
+        "exact_rate": 1.0,
+        "prefix_token_match_rate": 1.0,
+        "diffs": []
+      },
+      "sglang_llr_2d_repo_nograft_vs_sglang_eagle3_overlap": {
+        "exact": 16,
+        "total": 16,
+        "exact_rate": 1.0,
+        "prefix_token_match_rate": 1.0,
+        "diffs": []
+      },
+      "sglang_llr_2d_repo_vs_sglang_eagle3_overlap": {
+        "exact": 16,
+        "total": 16,
+        "exact_rate": 1.0,
+        "prefix_token_match_rate": 1.0,
+        "diffs": []
+      }
+    }
+  },
+  "results": {
+    "sglang_eagle3_overlap": {
+      "by_batch": {
+        "1": {
+          "batch_size": 1,
+          "total_tokens": 2537,
+          "total_wall_s": 70.3752,
+          "agg_tps": 36.05,
+          "tau": 3.2997,
+          "e2e_p95_ms": 6821.55,
+          "syntax_valid": "16/16",
+          "patch_pass": "16/16",
+          "eos_complete": "16/16",
+          "llr_2d_stats": null,
+          "waves": [
+            {
+              "wave_idx": 0,
+              "tokens": 141,
+              "wall_s": 3.77706,
+              "tps": 37.33
+            },
+            {
+              "wave_idx": 1,
+              "tokens": 98,
+              "wall_s": 2.1872,
+              "tps": 44.81
+            },
+            {
+              "wave_idx": 2,
+              "tokens": 151,
+              "wall_s": 4.23262,
+              "tps": 35.68
+            },
+            {
+              "wave_idx": 3,
+              "tokens": 175,
+              "wall_s": 3.98415,
+              "tps": 43.92
+            },
+            {
+              "wave_idx": 4,
+              "tokens": 147,
+              "wall_s": 3.80741,
+              "tps": 38.61
+            },
+            {
+              "wave_idx": 5,
+              "tokens": 132,
+              "wall_s": 2.64593,
+              "tps": 49.89
+            },
+            {
+              "wave_idx": 6,
+              "tokens": 105,
+              "wall_s": 3.0817,
+              "tps": 34.07
+            },
+            {
+              "wave_idx": 7,
+              "tokens": 230,
+              "wall_s": 6.50586,
+              "tps": 35.35
+            },
+            {
+              "wave_idx": 8,
+              "tokens": 101,
+              "wall_s": 2.81897,
+              "tps": 35.83
+            },
+            {
+              "wave_idx": 9,
+              "tokens": 225,
+              "wall_s": 7.28955,
+              "tps": 30.87
+            },
+            {
+              "wave_idx": 10,
+              "tokens": 97,
+              "wall_s": 3.60035,
+              "tps": 26.94
+            },
+            {
+              "wave_idx": 11,
+              "tokens": 187,
+              "wall_s": 4.86508,
+              "tps": 38.44
+            },
+            {
+              "wave_idx": 12,
+              "tokens": 233,
+              "wall_s": 6.66629,
+              "tps": 34.95
+            },
+            {
+              "wave_idx": 13,
+              "tokens": 195,
+              "wall_s": 5.12653,
+              "tps": 38.04
+            },
+            {
+              "wave_idx": 14,
+              "tokens": 137,
+              "wall_s": 4.05234,
+              "tps": 33.81
+            },
+            {
+              "wave_idx": 15,
+              "tokens": 183,
+              "wall_s": 5.73411,
+              "tps": 31.91
+            }
+          ],
+          "patch_checks": [
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_0",
+              "tokens": 141,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_0",
+              "tokens": 98,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_1",
+              "tokens": 151,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_1",
+              "tokens": 175,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_2",
+              "tokens": 147,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_2",
+              "tokens": 132,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_3",
+              "tokens": 105,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_3",
+              "tokens": 230,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_4",
+              "tokens": 101,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_4",
+              "tokens": 225,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_5",
+              "tokens": 97,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_5",
+              "tokens": 187,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_6",
+              "tokens": 233,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_6",
+              "tokens": 195,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_7",
+              "tokens": 137,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_7",
+              "tokens": 183,
+              "eos_complete": true
+            }
+          ]
+        },
+        "4": {
+          "batch_size": 4,
+          "total_tokens": 2537,
+          "total_wall_s": 26.7953,
+          "agg_tps": 94.68,
+          "tau": 3.2954,
+          "e2e_p95_ms": 7480.32,
+          "syntax_valid": "16/16",
+          "patch_pass": "16/16",
+          "eos_complete": "16/16",
+          "llr_2d_stats": null,
+          "waves": [
+            {
+              "wave_idx": 0,
+              "tokens": 565,
+              "wall_s": 4.71659,
+              "tps": 119.79
+            },
+            {
+              "wave_idx": 1,
+              "tokens": 614,
+              "wall_s": 6.91754,
+              "tps": 88.76
+            },
+            {
+              "wave_idx": 2,
+              "tokens": 610,
+              "wall_s": 7.77989,
+              "tps": 78.41
+            },
+            {
+              "wave_idx": 3,
+              "tokens": 748,
+              "wall_s": 7.3813,
+              "tps": 101.34
+            }
+          ],
+          "patch_checks": null
+        }
+      }
+    },
+    "sglang_llr_2d_nocorpus": {
+      "by_batch": {
+        "1": {
+          "batch_size": 1,
+          "total_tokens": 2537,
+          "total_wall_s": 21.1695,
+          "agg_tps": 119.84,
+          "tau": 11.0087,
+          "e2e_p95_ms": 2005.69,
+          "syntax_valid": "16/16",
+          "patch_pass": "16/16",
+          "eos_complete": "16/16",
+          "llr_2d_stats": {
+            "draft_steps": 229,
+            "fast_path_full_skips": 165,
+            "fast_path_reqs": 165,
+            "grafted_steps": 55,
+            "grafted_reqs": 55,
+            "passthrough_steps": 9,
+            "deep_extend_steps": 0,
+            "harvested_steps": 220,
+            "rej_spines_extracted": 125,
+            "is_v2_worker": 1
+          },
+          "waves": [
+            {
+              "wave_idx": 0,
+              "tokens": 141,
+              "wall_s": 1.30094,
+              "tps": 108.38
+            },
+            {
+              "wave_idx": 1,
+              "tokens": 98,
+              "wall_s": 1.12693,
+              "tps": 86.96
+            },
+            {
+              "wave_idx": 2,
+              "tokens": 151,
+              "wall_s": 2.26121,
+              "tps": 66.78
+            },
+            {
+              "wave_idx": 3,
+              "tokens": 175,
+              "wall_s": 1.21825,
+              "tps": 143.65
+            },
+            {
+              "wave_idx": 4,
+              "tokens": 147,
+              "wall_s": 1.9212,
+              "tps": 76.51
+            },
+            {
+              "wave_idx": 5,
+              "tokens": 132,
+              "wall_s": 0.92075,
+              "tps": 143.36
+            },
+            {
+              "wave_idx": 6,
+              "tokens": 105,
+              "wall_s": 1.20847,
+              "tps": 86.89
+            },
+            {
+              "wave_idx": 7,
+              "tokens": 230,
+              "wall_s": 1.76259,
+              "tps": 130.49
+            },
+            {
+              "wave_idx": 8,
+              "tokens": 101,
+              "wall_s": 0.84263,
+              "tps": 119.86
+            },
+            {
+              "wave_idx": 9,
+              "tokens": 225,
+              "wall_s": 1.22237,
+              "tps": 184.07
+            },
+            {
+              "wave_idx": 10,
+              "tokens": 97,
+              "wall_s": 1.44319,
+              "tps": 67.21
+            },
+            {
+              "wave_idx": 11,
+              "tokens": 187,
+              "wall_s": 1.18782,
+              "tps": 157.43
+            },
+            {
+              "wave_idx": 12,
+              "tokens": 233,
+              "wall_s": 1.56979,
+              "tps": 148.43
+            },
+            {
+              "wave_idx": 13,
+              "tokens": 195,
+              "wall_s": 1.1176,
+              "tps": 174.48
+            },
+            {
+              "wave_idx": 14,
+              "tokens": 137,
+              "wall_s": 1.04176,
+              "tps": 131.51
+            },
+            {
+              "wave_idx": 15,
+              "tokens": 183,
+              "wall_s": 1.02403,
+              "tps": 178.71
+            }
+          ],
+          "patch_checks": [
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_0",
+              "tokens": 141,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_0",
+              "tokens": 98,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_1",
+              "tokens": 151,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_1",
+              "tokens": 175,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_2",
+              "tokens": 147,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_2",
+              "tokens": 132,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_3",
+              "tokens": 105,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_3",
+              "tokens": 230,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_4",
+              "tokens": 101,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_4",
+              "tokens": 225,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_5",
+              "tokens": 97,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_5",
+              "tokens": 187,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_6",
+              "tokens": 233,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_6",
+              "tokens": 195,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_7",
+              "tokens": 137,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_7",
+              "tokens": 183,
+              "eos_complete": true
+            }
+          ]
+        },
+        "4": {
+          "batch_size": 4,
+          "total_tokens": 2537,
+          "total_wall_s": 9.586,
+          "agg_tps": 264.66,
+          "tau": 11.057,
+          "e2e_p95_ms": 2575.68,
+          "syntax_valid": "16/16",
+          "patch_pass": "16/16",
+          "eos_complete": "16/16",
+          "llr_2d_stats": {
+            "draft_steps": 79,
+            "fast_path_full_skips": 42,
+            "fast_path_reqs": 161,
+            "grafted_steps": 34,
+            "grafted_reqs": 59,
+            "passthrough_steps": 1,
+            "deep_extend_steps": 0,
+            "harvested_steps": 78,
+            "rej_spines_extracted": 124,
+            "is_v2_worker": 1
+          },
+          "waves": [
+            {
+              "wave_idx": 0,
+              "tokens": 565,
+              "wall_s": 3.1951,
+              "tps": 176.83
+            },
+            {
+              "wave_idx": 1,
+              "tokens": 614,
+              "wall_s": 2.37004,
+              "tps": 259.07
+            },
+            {
+              "wave_idx": 2,
+              "tokens": 610,
+              "wall_s": 2.03639,
+              "tps": 299.55
+            },
+            {
+              "wave_idx": 3,
+              "tokens": 748,
+              "wall_s": 1.9845,
+              "tps": 376.92
+            }
+          ],
+          "patch_checks": null
+        }
+      }
+    },
+    "sglang_llr_2d_repo_nograft": {
+      "by_batch": {
+        "1": {
+          "batch_size": 1,
+          "total_tokens": 2537,
+          "total_wall_s": 21.7246,
+          "agg_tps": 116.78,
+          "tau": 10.6822,
+          "e2e_p95_ms": 2141.74,
+          "syntax_valid": "16/16",
+          "patch_pass": "16/16",
+          "eos_complete": "16/16",
+          "llr_2d_stats": {
+            "draft_steps": 236,
+            "fast_path_full_skips": 169,
+            "fast_path_reqs": 169,
+            "grafted_steps": 0,
+            "grafted_reqs": 0,
+            "passthrough_steps": 67,
+            "deep_extend_steps": 0,
+            "harvested_steps": 169,
+            "rej_spines_extracted": 106,
+            "is_v2_worker": 1
+          },
+          "waves": [
+            {
+              "wave_idx": 0,
+              "tokens": 141,
+              "wall_s": 1.29041,
+              "tps": 109.27
+            },
+            {
+              "wave_idx": 1,
+              "tokens": 98,
+              "wall_s": 1.10998,
+              "tps": 88.29
+            },
+            {
+              "wave_idx": 2,
+              "tokens": 151,
+              "wall_s": 2.24943,
+              "tps": 67.13
+            },
+            {
+              "wave_idx": 3,
+              "tokens": 175,
+              "wall_s": 1.21747,
+              "tps": 143.74
+            },
+            {
+              "wave_idx": 4,
+              "tokens": 147,
+              "wall_s": 2.10655,
+              "tps": 69.78
+            },
+            {
+              "wave_idx": 5,
+              "tokens": 132,
+              "wall_s": 0.91211,
+              "tps": 144.72
+            },
+            {
+              "wave_idx": 6,
+              "tokens": 105,
+              "wall_s": 1.20556,
+              "tps": 87.1
+            },
+            {
+              "wave_idx": 7,
+              "tokens": 230,
+              "wall_s": 1.84978,
+              "tps": 124.34
+            },
+            {
+              "wave_idx": 8,
+              "tokens": 101,
+              "wall_s": 0.94266,
+              "tps": 107.14
+            },
+            {
+              "wave_idx": 9,
+              "tokens": 225,
+              "wall_s": 1.20918,
+              "tps": 186.08
+            },
+            {
+              "wave_idx": 10,
+              "tokens": 97,
+              "wall_s": 1.43846,
+              "tps": 67.43
+            },
+            {
+              "wave_idx": 11,
+              "tokens": 187,
+              "wall_s": 1.18708,
+              "tps": 157.53
+            },
+            {
+              "wave_idx": 12,
+              "tokens": 233,
+              "wall_s": 1.83333,
+              "tps": 127.09
+            },
+            {
+              "wave_idx": 13,
+              "tokens": 195,
+              "wall_s": 1.11964,
+              "tps": 174.16
+            },
+            {
+              "wave_idx": 14,
+              "tokens": 137,
+              "wall_s": 1.03765,
+              "tps": 132.03
+            },
+            {
+              "wave_idx": 15,
+              "tokens": 183,
+              "wall_s": 1.01527,
+              "tps": 180.25
+            }
+          ],
+          "patch_checks": [
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_0",
+              "tokens": 141,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_0",
+              "tokens": 98,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_1",
+              "tokens": 151,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_1",
+              "tokens": 175,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_2",
+              "tokens": 147,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_2",
+              "tokens": 132,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_3",
+              "tokens": 105,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_3",
+              "tokens": 230,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_4",
+              "tokens": 101,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_4",
+              "tokens": 225,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_5",
+              "tokens": 97,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_5",
+              "tokens": 187,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_6",
+              "tokens": 233,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_6",
+              "tokens": 195,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_7",
+              "tokens": 137,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_7",
+              "tokens": 183,
+              "eos_complete": true
+            }
+          ]
+        },
+        "4": {
+          "batch_size": 4,
+          "total_tokens": 2537,
+          "total_wall_s": 9.2676,
+          "agg_tps": 273.75,
+          "tau": 10.7735,
+          "e2e_p95_ms": 2663.08,
+          "syntax_valid": "16/16",
+          "patch_pass": "16/16",
+          "eos_complete": "16/16",
+          "llr_2d_stats": {
+            "draft_steps": 83,
+            "fast_path_full_skips": 41,
+            "fast_path_reqs": 166,
+            "grafted_steps": 0,
+            "grafted_reqs": 0,
+            "passthrough_steps": 7,
+            "deep_extend_steps": 0,
+            "harvested_steps": 76,
+            "rej_spines_extracted": 133,
+            "is_v2_worker": 1
+          },
+          "waves": [
+            {
+              "wave_idx": 0,
+              "tokens": 565,
+              "wall_s": 2.66064,
+              "tps": 212.36
+            },
+            {
+              "wave_idx": 1,
+              "tokens": 614,
+              "wall_s": 2.67308,
+              "tps": 229.7
+            },
+            {
+              "wave_idx": 2,
+              "tokens": 610,
+              "wall_s": 1.86702,
+              "tps": 326.72
+            },
+            {
+              "wave_idx": 3,
+              "tokens": 748,
+              "wall_s": 2.06682,
+              "tps": 361.91
+            }
+          ],
+          "patch_checks": null
+        }
+      }
+    },
+    "sglang_llr_2d_repo": {
+      "by_batch": {
+        "1": {
+          "batch_size": 1,
+          "total_tokens": 2537,
+          "total_wall_s": 21.3356,
+          "agg_tps": 118.91,
+          "tau": 10.9609,
+          "e2e_p95_ms": 2026.19,
+          "syntax_valid": "16/16",
+          "patch_pass": "16/16",
+          "eos_complete": "16/16",
+          "llr_2d_stats": {
+            "draft_steps": 230,
+            "fast_path_full_skips": 169,
+            "fast_path_reqs": 169,
+            "grafted_steps": 53,
+            "grafted_reqs": 53,
+            "passthrough_steps": 8,
+            "deep_extend_steps": 0,
+            "harvested_steps": 222,
+            "rej_spines_extracted": 125,
+            "is_v2_worker": 1
+          },
+          "waves": [
+            {
+              "wave_idx": 0,
+              "tokens": 141,
+              "wall_s": 1.3082,
+              "tps": 107.78
+            },
+            {
+              "wave_idx": 1,
+              "tokens": 98,
+              "wall_s": 1.12026,
+              "tps": 87.48
+            },
+            {
+              "wave_idx": 2,
+              "tokens": 151,
+              "wall_s": 2.27673,
+              "tps": 66.32
+            },
+            {
+              "wave_idx": 3,
+              "tokens": 175,
+              "wall_s": 1.22395,
+              "tps": 142.98
+            },
+            {
+              "wave_idx": 4,
+              "tokens": 147,
+              "wall_s": 1.94348,
+              "tps": 75.64
+            },
+            {
+              "wave_idx": 5,
+              "tokens": 132,
+              "wall_s": 0.91388,
+              "tps": 144.44
+            },
+            {
+              "wave_idx": 6,
+              "tokens": 105,
+              "wall_s": 1.21844,
+              "tps": 86.18
+            },
+            {
+              "wave_idx": 7,
+              "tokens": 230,
+              "wall_s": 1.86002,
+              "tps": 123.65
+            },
+            {
+              "wave_idx": 8,
+              "tokens": 101,
+              "wall_s": 0.85789,
+              "tps": 117.73
+            },
+            {
+              "wave_idx": 9,
+              "tokens": 225,
+              "wall_s": 1.22744,
+              "tps": 183.31
+            },
+            {
+              "wave_idx": 10,
+              "tokens": 97,
+              "wall_s": 1.45516,
+              "tps": 66.66
+            },
+            {
+              "wave_idx": 11,
+              "tokens": 187,
+              "wall_s": 1.19051,
+              "tps": 157.08
+            },
+            {
+              "wave_idx": 12,
+              "tokens": 233,
+              "wall_s": 1.5799,
+              "tps": 147.48
+            },
+            {
+              "wave_idx": 13,
+              "tokens": 195,
+              "wall_s": 1.11522,
+              "tps": 174.85
+            },
+            {
+              "wave_idx": 14,
+              "tokens": 137,
+              "wall_s": 1.04486,
+              "tps": 131.12
+            },
+            {
+              "wave_idx": 15,
+              "tokens": 183,
+              "wall_s": 0.99971,
+              "tps": 183.05
+            }
+          ],
+          "patch_checks": [
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_0",
+              "tokens": 141,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_0",
+              "tokens": 98,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_1",
+              "tokens": 151,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_1",
+              "tokens": 175,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_2",
+              "tokens": 147,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_2",
+              "tokens": 132,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_3",
+              "tokens": 105,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_3",
+              "tokens": 230,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_4",
+              "tokens": 101,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_4",
+              "tokens": 225,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_5",
+              "tokens": 97,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_5",
+              "tokens": 187,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_6",
+              "tokens": 233,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_6",
+              "tokens": 195,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_rename_7",
+              "tokens": 137,
+              "eos_complete": true
+            },
+            {
+              "syntax_valid": true,
+              "func_found": true,
+              "patch_pass": true,
+              "id": "ho_addkw_7",
+              "tokens": 183,
+              "eos_complete": true
+            }
+          ]
+        },
+        "4": {
+          "batch_size": 4,
+          "total_tokens": 2537,
+          "total_wall_s": 8.9126,
+          "agg_tps": 284.65,
+          "tau": 10.9609,
+          "e2e_p95_ms": 2459.57,
+          "syntax_valid": "16/16",
+          "patch_pass": "16/16",
+          "eos_complete": "16/16",
+          "llr_2d_stats": {
+            "draft_steps": 79,
+            "fast_path_full_skips": 43,
+            "fast_path_reqs": 166,
+            "grafted_steps": 34,
+            "grafted_reqs": 57,
+            "passthrough_steps": 1,
+            "deep_extend_steps": 0,
+            "harvested_steps": 78,
+            "rej_spines_extracted": 127,
+            "is_v2_worker": 1
+          },
+          "waves": [
+            {
+              "wave_idx": 0,
+              "tokens": 565,
+              "wall_s": 2.68369,
+              "tps": 210.53
+            },
+            {
+              "wave_idx": 1,
+              "tokens": 614,
+              "wall_s": 2.38583,
+              "tps": 257.35
+            },
+            {
+              "wave_idx": 2,
+              "tokens": 610,
+              "wall_s": 1.85812,
+              "tps": 328.29
+            },
+            {
+              "wave_idx": 3,
+              "tokens": 748,
+              "wall_s": 1.98492,
+              "tps": 376.84
+            }
+          ],
+          "patch_checks": null
+        }
+      }
+    }
+  }
+}

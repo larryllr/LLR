@@ -382,14 +382,14 @@ def main() -> int:
 
     draw_vllm_panel(
         draw, box_a, l4_comp,
-        "(A) Stock vLLM 0.34.0 Zero-Draft LLR v2: Qwen3-8B (L4)",
-        "Cold-corpus continuous batching (K=8, 0 patches); green: LLR v2 vs. suffix & AR",
+        "(A) Stock vLLM 0.34.0 No-Draft-Model LLR v2: Qwen3-8B (L4)",
+        "Offline wave cold-corpus (K=8, ~4 MiB state); green: LLR v2 vs. suffix & AR",
         y_max=275.0, y_ticks=[0, 50, 100, 150, 200, 250],
     )
     draw_eagle3_v2_panel(draw, box_b, l4_e3)
     draw_vllm_panel(
         draw, box_c, rtx_vllm["comparisons"],
-        "(C) Stock vLLM 0.34.0 Zero-Draft LLR v2: Qwen3-1.7B (RTX 4080)",
+        "(C) Stock vLLM 0.34.0 No-Draft-Model LLR v2: Qwen3-1.7B (RTX 4080)",
         "Same physical 12 GiB laptop GPU via WSL2 (K=8, 32/32 exact vs. suffix)",
         y_max=1750.0, y_ticks=[0, 300, 600, 900, 1200, 1500],
     )
