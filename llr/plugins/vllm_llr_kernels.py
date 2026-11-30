@@ -813,6 +813,7 @@ if HAS_TRITON:
         fp_drafts_ptr,
         fp_conf_ptr,
         fp_mask_ptr,
+        fp_valid_len_ptr,
         fp_count_ptr,
         stats_ptr,
         HAS_CORPUS: tl.constexpr,
@@ -845,6 +846,7 @@ if HAS_TRITON:
         """
         b = tl.program_id(0).to(tl.int64)
         tl.store(fp_mask_ptr + b, tl.zeros((), tl.int8))
+        tl.store(fp_valid_len_ptr + b, tl.zeros((), tl.int32))
         num_sampled = tl.load(num_sampled_ptr + b)
         if num_sampled <= 0:
             return
@@ -1030,6 +1032,9 @@ if HAS_TRITON:
             if bank_added > 0:
                 tl.atomic_add(stats_ptr + 7, bank_added)
 
+        # Record true non-fallback filled length before padding (used by parallel DFlash/DSpark overlay).
+        tl.store(fp_valid_len_ptr + b, filled.to(tl.int32))
+
         # Fill any trailing unfilled slots safely with the last valid token (confidence = 0.0).
         fallback_tok = tl.load(fp_drafts_ptr + b * K + tl.maximum(filled - 1, 0))
         for k in tl.static_range(K):
@@ -1071,6 +1076,7 @@ if HAS_TRITON:
         stats_ptr,
         HAS_CORPUS: tl.constexpr,
         ADAPTIVE: tl.constexpr,
+        KEEP_NEURAL_CONF: tl.constexpr,
         ENABLE_REGRAFT: tl.constexpr,
         ENABLE_BANK: tl.constexpr,
         TENANT_ISOLATION: tl.constexpr,
@@ -1098,8 +1104,14 @@ if HAS_TRITON:
         if tl.load(temperature_ptr + req) > 0.0:
             if ADAPTIVE:
                 for k in tl.static_range(K):
-                    c_val = tl.maximum(0.45, 0.84 - 0.10 * k) if k < EAGLE_STEPS else 0.0
-                    tl.store(conf_ptr + b * conf_stride + k, tl.full((), c_val, tl.float32))
+                    if k < EAGLE_STEPS:
+                        if not KEEP_NEURAL_CONF:
+                            c_val = 0.84 - 0.10 * k
+                            if c_val < 0.45:
+                                c_val = 0.45
+                            tl.store(conf_ptr + b * conf_stride + k, tl.full((), c_val, tl.float32))
+                    else:
+                        tl.store(conf_ptr + b * conf_stride + k, tl.full((), 0.0, tl.float32))
             return
 
         # 1. If this request hit Fast-Path in precheck (mixed batch), copy its full K-token draft & conf.
@@ -1112,12 +1124,16 @@ if HAS_TRITON:
                     tl.store(conf_ptr + b * conf_stride + k, c_fp)
             return
 
-        # Populate calibrated EAGLE-3 confidences for [0 .. EAGLE_STEPS - 1].
+        # Populate calibrated confidences for [0 .. EAGLE_STEPS - 1] (preserving OnlineAcceptanceEstimator
+        # real per-token logit probabilities when KEEP_NEURAL_CONF is enabled).
         if ADAPTIVE:
             for k in tl.static_range(K):
                 if k < EAGLE_STEPS:
-                    c_e = tl.maximum(0.45, 0.84 - 0.10 * k)
-                    tl.store(conf_ptr + b * conf_stride + k, tl.full((), c_e, tl.float32))
+                    if not KEEP_NEURAL_CONF:
+                        c_e = 0.84 - 0.10 * k
+                        if c_e < 0.45:
+                            c_e = 0.45
+                        tl.store(conf_ptr + b * conf_stride + k, tl.full((), c_e, tl.float32))
                 else:
                     tl.store(conf_ptr + b * conf_stride + k, tl.full((), 0.0, tl.float32))
 
@@ -1272,6 +1288,60 @@ if HAS_TRITON:
                 tl.store(drafts_ptr + b * drafts_stride + k, fallback_tok)
                 if ADAPTIVE:
                     tl.store(conf_ptr + b * conf_stride + k, tl.full((), 0.0, tl.float32))
+
+    @triton.jit
+    def _llr_parallel_merge_kernel(
+        idx_mapping_ptr,
+        num_sampled_ptr,
+        temperature_ptr,
+        drafts_ptr,
+        drafts_stride,
+        conf_ptr,
+        conf_stride,
+        fp_drafts_ptr,
+        fp_conf_ptr,
+        fp_mask_ptr,
+        fp_valid_len_ptr,
+        ADAPTIVE: tl.constexpr,
+        K: tl.constexpr,
+        MIN_OVERLAY_LEN: tl.constexpr,
+    ):
+        """Zero-sync GPU overlay for parallel block drafters (DFlash / DSpark / MultiModuleMTP).
+
+        Overlays high-confidence Suffix / Corpus / Del / Rolling-Tail matches onto greedy
+        rows. When a partial match re-converges with the parallel drafter's trajectory at
+        ``vlen - 1``, preserves the drafter's parallel tokens & confidences on ``[vlen..K-1]``;
+        otherwise applies Bank-extended slots and zeros stale trailing confidences so
+        AdaptiveVerificationManager trims them cleanly.
+        """
+        b = tl.program_id(0).to(tl.int64)
+        if tl.load(num_sampled_ptr + b) <= 0:
+            return
+        req = tl.load(idx_mapping_ptr + b).to(tl.int64)
+        if tl.load(temperature_ptr + req) > 0.0:
+            return
+        if tl.load(fp_mask_ptr + b) == 0:
+            return
+        vlen = tl.load(fp_valid_len_ptr + b).to(tl.int64)
+        if vlen < MIN_OVERLAY_LEN:
+            return
+
+        # Check whether the suffix/regraft prefix re-converged with the parallel drafter
+        # at its boundary `vlen - 1` so trailing parallel slots stay valid.
+        reconverged = tl.zeros((), tl.int32)
+        if vlen < K:
+            fp_last = tl.load(fp_drafts_ptr + b * K + vlen - 1)
+            orig_last = tl.load(drafts_ptr + b * drafts_stride + vlen - 1)
+            if fp_last == orig_last:
+                reconverged = tl.full((), 1, tl.int32)
+
+        for k in tl.static_range(K):
+            if (k < vlen) | (reconverged == 0):
+                tok = tl.load(fp_drafts_ptr + b * K + k)
+                tl.store(drafts_ptr + b * drafts_stride + k, tok)
+                if ADAPTIVE:
+                    c_fp = tl.load(fp_conf_ptr + b * K + k)
+                    tl.store(conf_ptr + b * conf_stride + k, c_fp)
 
 
 # ==============================================================================
@@ -1757,583 +1827,804 @@ class LLRSpeculator(SuffixSpeculator):
 
 
 # ==============================================================================
-# 2. LLREagle3Speculator (method="llr_eagle3" — Neural EAGLE-3 + LLR Overlay)
+# 2. Unified LLR Mixins & Speculators for ALL vLLM V1 Draft Backends
+#    (EAGLE-3, EAGLE, MTP, MultiModuleMTP, DFlash, DSpark, Standalone Draft LLM)
 # ==============================================================================
 
 
+class _LLRSharedOverlayMixin:
+    """Shared GPU Corpus Ring, Rejected-Logit Harvester, and Triton Precheck for all neural/parallel backends."""
+
+    _llr_default_quantize_fp8: bool = False
+    _llr_default_ar_steps: int = 5
+
+    def _init_llr_overlay(
+        self,
+        vllm_config: "VllmConfig",
+        device: torch.device,
+        req_states: "RequestState",
+    ) -> None:
+        self.req_states = req_states
+        spec = vllm_config.speculative_config
+        assert spec is not None
+        opts = dict(getattr(spec, "speculator_options", None) or {})
+        self._llr_max_num_reqs = int(vllm_config.scheduler_config.max_num_seqs)
+        self._llr_max_model_len = int(vllm_config.model_config.max_model_len)
+        self._llr_num_spec_steps = int(spec.num_speculative_tokens)
+        self.min_suffix_len = int(opts.get("min_suffix_len", 4))
+        self.max_depth = int(opts.get("max_suffix_depth", 24))
+
+        env_fp8 = os.environ.get("VLLM_LLR_QUANTIZE_DRAFT_FP8", "").strip().lower()
+        if env_fp8 in ("0", "false", "no", "off"):
+            want_fp8 = False
+        elif env_fp8 in ("1", "true", "yes", "on"):
+            want_fp8 = True
+        else:
+            want_fp8 = bool(opts.get("quantize_draft_fp8", self._llr_default_quantize_fp8))
+        self._llr_quantize_draft_fp8 = want_fp8
+        self._llr_lm_head_fp8 = False
+
+        env_es = os.environ.get("VLLM_LLR_EAGLE_STEPS", "").strip()
+        default_es = (
+            min(self._llr_num_spec_steps, self._llr_default_ar_steps)
+            if self._llr_num_spec_steps >= 6
+            else self._llr_num_spec_steps
+        )
+        req_es = int(opts.get("eagle_steps", int(env_es) if env_es else default_es))
+        self._llr_eagle_steps = max(1, min(self._llr_num_spec_steps, req_es))
+        self._llr_enable_fast_path_skip = bool(opts.get("enable_fast_path_skip", True))
+        self._llr_fp_skip_max_batch = max(0, int(opts.get("fast_path_skip_max_batch", 4)))
+        self._llr_parallel_min_overlay = max(1, int(opts.get("parallel_min_overlay_len", 3)))
+
+        env_iso = os.environ.get("VLLM_LLR_TENANT_ISOLATION", "0").strip().lower() in (
+            "1", "true", "yes", "on",
+        )
+        tenant_isolation = bool(opts.get("tenant_isolation", env_iso))
+        self._llr_has_corpus = bool(opts.get("enable_corpus", not tenant_isolation)) and (
+            not tenant_isolation
+        )
+
+        L = self._llr_max_model_len
+        self.block_l = (
+            256 if L >= 1024 else (128 if L >= 256 else max(16, triton.next_power_of_2(max(L, 1))))
+        )
+        self.n_blocks = triton.cdiv(L, self.block_l)
+        self.suffix_scratch = torch.zeros(
+            (self._llr_max_num_reqs, self.n_blocks), dtype=torch.int64, device=device
+        )
+
+        # Fast-Path staging buffers (~28 KiB)
+        self._llr_fp_drafts = torch.zeros(
+            (self._llr_max_num_reqs, self._llr_num_spec_steps), dtype=torch.int64, device=device
+        )
+        self._llr_fp_conf = torch.zeros(
+            (self._llr_max_num_reqs, self._llr_num_spec_steps), dtype=torch.float32, device=device
+        )
+        self._llr_fp_mask = torch.zeros(self._llr_max_num_reqs, dtype=torch.int8, device=device)
+        self._llr_fp_valid_len = torch.zeros(
+            self._llr_max_num_reqs, dtype=torch.int32, device=device
+        )
+        self._llr_fp_count = torch.zeros(1, dtype=torch.int32, device=device)
+        self._llr_step_ctx: tuple[Any, ...] | None = None
+
+        # Cross-request GPU Corpus Ring (~3.0 MiB)
+        self._llr_corpus_len = int(opts.get("corpus_tokens", 262144))
+        self._llr_num_buckets = 16384
+        self._llr_corpus = torch.full(
+            (self._llr_corpus_len,), -1, dtype=torch.int32, device=device
+        )
+        self._llr_table = torch.full(
+            (2, self._llr_num_buckets, _BUCKET_SLOTS), -1, dtype=torch.int64, device=device
+        )
+        self._llr_corpus_head = torch.zeros(1, dtype=torch.int64, device=device)
+        self._llr_doc_seq = torch.zeros(1, dtype=torch.int64, device=device)
+        self._llr_ingest_out = torch.zeros(2, dtype=torch.int64, device=device)
+        self._llr_num_docs = 0
+
+        self.llr_state = _LLRGPUState(
+            max_num_reqs=self._llr_max_num_reqs,
+            num_spec_steps=self._llr_num_spec_steps,
+            vocab_size=int(vllm_config.model_config.get_vocab_size()),
+            device=device,
+            enable_regraft=bool(opts.get("enable_regraft", True)),
+            enable_bank=bool(opts.get("enable_ngram_bank", True)),
+            tenant_isolation=tenant_isolation,
+        )
+
+        corpus_path = str(
+            opts.get("corpus_path", "") or os.environ.get("VLLM_LLR_CORPUS_PATH", "")
+        ).strip()
+        self._preloaded_corpus_path: str = (
+            corpus_path if (corpus_path and pathlib.Path(corpus_path).is_file()) else ""
+        )
+        if self._preloaded_corpus_path:
+            self._preload_repo_corpus(self._preloaded_corpus_path)
+
+        _ensure_rejection_sampler_hook()
+        _ACTIVE_LLR_SPECULATORS[id(self.req_states)] = weakref.ref(self)
+        logger.info(
+            "Initialized %s (K=%d, ar_steps=%d, min_suffix_len=%d, fp8_draft=%s, "
+            "adaptive=%s, acceptance_est=%s, fast_path_skip_max_b=%d, bank=%s, corpus=%s, tenant_isolation=%s).",
+            type(self).__name__,
+            self._llr_num_spec_steps,
+            self._llr_eagle_steps,
+            self.min_suffix_len,
+            self._llr_quantize_draft_fp8,
+            getattr(self, "enable_adaptive_verification", False),
+            getattr(self, "use_acceptance_estimator", False),
+            self._llr_fp_skip_max_batch if self._llr_enable_fast_path_skip else 0,
+            self.llr_state.enable_bank,
+            self._llr_has_corpus,
+            tenant_isolation,
+        )
+
+    def _maybe_quantize_lm_head_fp8(self) -> None:
+        if not self._llr_quantize_draft_fp8 or not torch.cuda.is_available():
+            return
+        try:
+            major, minor = torch.cuda.get_device_capability(self.device)
+            if major * 10 + minor < 89:
+                return
+            lm_head = getattr(self.model, "lm_head", None)
+            if lm_head is None:
+                return
+            from vllm.model_executor.layers.linear import UnquantizedLinearMethod
+            from vllm.model_executor.layers.quantization.online.lm_head import (
+                quantized_lm_head_copy,
+            )
+            from vllm.model_executor.layers.vocab_parallel_embedding import (
+                ParallelLMHead,
+                UnquantizedEmbeddingMethod,
+            )
+
+            if (
+                isinstance(lm_head, ParallelLMHead)
+                and isinstance(
+                    getattr(lm_head, "quant_method", None),
+                    (UnquantizedEmbeddingMethod, UnquantizedLinearMethod),
+                )
+                and getattr(lm_head, "bias", None) is None
+                and lm_head.weight.dtype in (torch.float16, torch.bfloat16)
+            ):
+                self.model.lm_head = quantized_lm_head_copy(lm_head, "fp8")
+                self._llr_lm_head_fp8 = True
+                logger.info(
+                    "%s quantized draft lm_head to SM89 FP8 (%dx%d, 0%% target impact).",
+                    type(self).__name__,
+                    self.model.lm_head.output_size_per_partition,
+                    self.model.lm_head.input_size_per_partition,
+                )
+        except Exception as exc:
+            logger.warning(
+                "%s skipped draft lm_head FP8 quantization (%s); keeping native lm_head.",
+                type(self).__name__,
+                exc,
+            )
+
+    def _preload_repo_corpus(self, path: str) -> None:
+        from .repo_indexer import RepoCorpusIndexer
+
+        seqs = RepoCorpusIndexer.load_sequences(path)
+        if not seqs:
+            return
+        n_bank = self.llr_state.preload_sequences_into_bank(seqs)
+        if self._llr_has_corpus and HAS_TRITON:
+            flat: list[int] = []
+            max_cap = max(0, self._llr_corpus_len - 1)
+            for seq in seqs:
+                if len(flat) + len(seq) + 1 > max_cap:
+                    break
+                flat.extend(int(t) for t in seq)
+                flat.append(-1)
+            if flat:
+                doc_len = len(flat)
+                tmp_ids = torch.tensor([flat], dtype=torch.int32, device=self.device)
+                tmp_lens = torch.tensor([doc_len], dtype=torch.int32, device=self.device)
+                docs_gpu = torch.tensor([0, 0], dtype=torch.int32, device=self.device)
+                _suffix_ingest_kernel[(1, triton.cdiv(doc_len, _INGEST_BLOCK))](
+                    tmp_ids,
+                    tmp_ids.stride(0),
+                    docs_gpu,
+                    1,
+                    tmp_lens,
+                    self._llr_corpus,
+                    self._llr_corpus_len,
+                    self._llr_corpus_head,
+                    self._llr_doc_seq,
+                    self._llr_ingest_out[0:1],
+                    self._llr_ingest_out[1:2],
+                    self._llr_table,
+                    HASH_MUL=_HASH_MUL,
+                    NUM_BUCKETS=self._llr_num_buckets,
+                    SLOTS=_BUCKET_SLOTS,
+                    BLOCK=_INGEST_BLOCK,
+                    num_warps=4,
+                )
+                self._llr_corpus_head.copy_(self._llr_ingest_out[0:1])
+                self._llr_doc_seq.copy_(self._llr_ingest_out[1:2])
+                self._llr_num_docs += 1
+        logger.info(
+            "%s preloaded %d repo sequences (%d 3-grams) from %s.",
+            type(self).__name__,
+            len(seqs),
+            n_bank,
+            path,
+        )
+
+    def harvest_rejected_logits(
+        self,
+        logits: torch.Tensor,
+        input_batch: "InputBatch",
+        sampler_output: "SamplerOutput",
+    ) -> None:
+        self.llr_state.harvest(logits, input_batch, sampler_output, self.req_states)
+
+    def add_request(self, req_index: int) -> None:
+        self.llr_state.bump_slot_gen(req_index)
+
+    def on_requests_finished(self, finished_req_ids: Any) -> None:
+        if not self._llr_has_corpus or not HAS_TRITON or not finished_req_ids:
+            return
+        from vllm.utils.torch_utils import async_tensor_h2d as _async_tensor_h2d
+
+        req_states = self.req_states
+        docs: list[int] = []
+        for req_id in sorted(finished_req_ids):
+            slot = req_states.req_id_to_index.get(req_id)
+            if slot is None:
+                continue
+            start = max(int(req_states.prompt_len.np[slot]) - _PROMPT_CONTEXT, 0)
+            docs += [slot, start]
+        if not docs:
+            return
+        num_docs = len(docs) // 2
+        if self._llr_num_docs + num_docs >= 1 << 31:
+            self._llr_table.fill_(-1)
+            self._llr_doc_seq.zero_()
+            self._llr_num_docs = 0
+        self._llr_num_docs += num_docs
+        docs_gpu = _async_tensor_h2d(docs, self.device, torch.int32)
+        token_ids = req_states.all_token_ids.gpu
+        _suffix_ingest_kernel[
+            (num_docs, triton.cdiv(self._llr_max_model_len, _INGEST_BLOCK))
+        ](
+            token_ids,
+            token_ids.stride(0),
+            docs_gpu,
+            num_docs,
+            req_states.total_len.gpu,
+            self._llr_corpus,
+            self._llr_corpus_len,
+            self._llr_corpus_head,
+            self._llr_doc_seq,
+            self._llr_ingest_out[0:1],
+            self._llr_ingest_out[1:2],
+            self._llr_table,
+            HASH_MUL=_HASH_MUL,
+            NUM_BUCKETS=self._llr_num_buckets,
+            SLOTS=_BUCKET_SLOTS,
+            BLOCK=_INGEST_BLOCK,
+            num_warps=4,
+        )
+        self._llr_corpus_head.copy_(self._llr_ingest_out[0:1])
+        self._llr_doc_seq.copy_(self._llr_ingest_out[1:2])
+
+    def reset_state(self) -> None:
+        self.llr_state.reset()
+        self._llr_corpus.fill_(-1)
+        self._llr_table.fill_(-1)
+        self._llr_corpus_head.zero_()
+        self._llr_doc_seq.zero_()
+        self._llr_num_docs = 0
+        if self._preloaded_corpus_path:
+            self._preload_repo_corpus(self._preloaded_corpus_path)
+
+    def get_llr_stats(self) -> dict[str, int]:
+        d = self.llr_state.get_stats()
+        d["lm_head_fp8"] = int(self._llr_lm_head_fp8)
+        d["adaptive_verification"] = int(bool(getattr(self, "enable_adaptive_verification", False)))
+        return d
+
+    def _run_llr_precheck(
+        self,
+        input_batch: "InputBatch",
+        num_reqs: int,
+        num_sampled: torch.Tensor,
+        last_sampled: torch.Tensor,
+        temperature: torch.Tensor,
+        adaptive: bool,
+    ) -> None:
+        K = self._llr_num_spec_steps
+        k_po2 = max(1, triton.next_power_of_2(K))
+        token_ids = self.req_states.all_token_ids.gpu
+        total_len = self.req_states.total_len.gpu
+        st = self.llr_state
+
+        _suffix_local_scan_kernel[(num_reqs, self.n_blocks)](
+            token_ids,
+            token_ids.stride(0),
+            input_batch.idx_mapping,
+            total_len,
+            num_sampled,
+            self.suffix_scratch,
+            self.suffix_scratch.stride(0),
+            self._llr_max_model_len + 1,
+            MAX_DEPTH=self.max_depth,
+            BLOCK=self.block_l,
+            num_warps=4,
+        )
+        self._llr_fp_count.zero_()
+        _llr_eagle_v2_precheck_kernel[(num_reqs,)](
+            token_ids,
+            token_ids.stride(0),
+            input_batch.idx_mapping,
+            total_len,
+            st.req_gen,
+            num_sampled,
+            last_sampled.view(-1),
+            temperature.view(-1),
+            self.draft_tokens,
+            self.draft_tokens.stride(0),
+            self.suffix_scratch,
+            self.suffix_scratch.stride(0),
+            self.n_blocks,
+            self._llr_max_model_len + 1,
+            self._llr_corpus,
+            self._llr_corpus_len,
+            self._llr_table,
+            st.spine_toks,
+            st.spine_len,
+            st.spine_kind,
+            st.spine_anchor,
+            st.rtail_toks,
+            st.rtail_len,
+            st.rtail_age,
+            st.bank3_key,
+            st.bank3_val,
+            st.bank2_key,
+            st.bank2_val,
+            self._llr_fp_drafts,
+            self._llr_fp_conf,
+            self._llr_fp_mask,
+            self._llr_fp_valid_len,
+            self._llr_fp_count,
+            st.stats,
+            HAS_CORPUS=self._llr_has_corpus,
+            ADAPTIVE=adaptive,
+            ENABLE_REGRAFT=st.enable_regraft,
+            ENABLE_BANK=st.enable_bank,
+            TENANT_ISOLATION=st.tenant_isolation,
+            MIN_SUFFIX_LEN=self.min_suffix_len,
+            VOCAB_SIZE=st.vocab_size,
+            K=K,
+            K_PO2=k_po2,
+            NB_PO2=max(1, triton.next_power_of_2(self.n_blocks)),
+            NUM_BUCKETS=self._llr_num_buckets,
+            SLOTS=_BUCKET_SLOTS,
+            MAX_DEPTH=self.max_depth,
+            DEPTH_PO2=max(1, triton.next_power_of_2(self.max_depth)),
+            MAX_RTAIL_AGE=_MAX_ROLLING_TAIL_AGE,
+            HASH_MUL=_HASH_MUL,
+            BANK_MASK=_BANK_MASK,
+            TOK_BITS=_TOK_BITS,
+            TOK_MASK=_TOK_MASK,
+            TOK_LIMIT=_TOK_LIMIT,
+            num_warps=4,
+        )
+
+
+class _LLRAutoRegressiveMixin(_LLRSharedOverlayMixin):
+    """Ultimate LLR GPU Mixin for ALL AutoRegressiveSpeculator backends (EAGLE-3, EAGLE, MTP, Draft LLM).
+
+    Key production optimizations:
+    1. Zero-Sync Prefill & Large-Batch Execution: never calls `.item()` on prefill waves
+       (`max_query_len > K + 1`) or batches `num_reqs > fast_path_skip_max_batch` (eliminating
+       the +52 ms prefill pipeline stall completely).
+    2. Native AdaptiveVerificationManager + OnlineAcceptanceEstimator: preserves exact
+       logit-derived per-token confidences on neural draft slots while assigning calibrated
+       confidences to Fast-Path Suffix/Corpus/Del, Mid-Chain extensions, Bank tails, and
+       0.0 to empty trailing slots so saturation dynamically trims uncertain slots.
+    3. Batch Zero-Decode Fast-Path Bypass (on decode-only low-batch steps), Decoupled AR Steps,
+       Mid-Chain Suffix/Corpus/Rolling-Tail Re-Anchor, and SM89 FP8 draft quantization.
+    """
+
+    def __init__(
+        self,
+        vllm_config: "VllmConfig",
+        device: torch.device,
+        req_states: "RequestState",
+    ):
+        super().__init__(vllm_config, device)  # type: ignore[misc]
+        self._init_llr_overlay(vllm_config, device, req_states)
+
+    def load_model(self, target_model: torch.nn.Module) -> None:
+        super().load_model(target_model)  # type: ignore[misc]
+        self._maybe_quantize_lm_head_fp8()
+
+    def _effective_ar_steps(self, num_speculative_steps: int) -> int:
+        if getattr(self, "draft_logits", None) is not None:
+            return num_speculative_steps
+        return min(num_speculative_steps, self._llr_eagle_steps)
+
+    def _fused_multi_step_decode(
+        self,
+        num_reqs: int,
+        num_tokens_padded: int,
+        attn_metadata: dict[str, Any] | None,
+        slot_mappings: dict[str, torch.Tensor] | None,
+        num_tokens_across_dp: torch.Tensor | None,
+        cudagraph_runtime_mode: Any,
+        num_speculative_steps: int,
+    ) -> None:
+        eff_steps = self._effective_ar_steps(num_speculative_steps)
+        super()._fused_multi_step_decode(  # type: ignore[misc]
+            num_reqs,
+            num_tokens_padded,
+            attn_metadata,
+            slot_mappings,
+            num_tokens_across_dp,
+            cudagraph_runtime_mode,
+            eff_steps,
+        )
+
+    def _multi_step_decode(
+        self,
+        num_reqs: int,
+        skip_attn: bool,
+        batch_desc: Any,
+        num_tokens_across_dp: torch.Tensor | None,
+        seq_lens_cpu_upper_bound: torch.Tensor,
+        num_speculative_steps: int,
+    ) -> None:
+        eff_steps = self._effective_ar_steps(num_speculative_steps)
+        super()._multi_step_decode(  # type: ignore[misc]
+            num_reqs,
+            skip_attn,
+            batch_desc,
+            num_tokens_across_dp,
+            seq_lens_cpu_upper_bound,
+            eff_steps,
+        )
+
+    def _run_multi_step_decode(
+        self,
+        input_batch: "InputBatch",
+        num_rejected: torch.Tensor,
+        num_reqs: int,
+        skip_attn: bool,
+        dp_sync_state: Any,
+        seq_lens_cpu_upper_bound: torch.Tensor,
+        is_profile: bool,
+        num_speculative_steps: int,
+    ) -> None:
+        ctx = self._llr_step_ctx
+        eff_steps = self._effective_ar_steps(num_speculative_steps)
+        if (
+            ctx is None
+            or not HAS_TRITON
+            or getattr(self, "draft_logits", None) is not None
+            or num_reqs <= 0
+            or is_profile
+        ):
+            super()._run_multi_step_decode(  # type: ignore[misc]
+                input_batch,
+                num_rejected,
+                num_reqs,
+                skip_attn,
+                dp_sync_state,
+                seq_lens_cpu_upper_bound,
+                is_profile,
+                num_speculative_steps,
+            )
+            return
+
+        num_sampled, last_sampled, temperature, dummy_run, is_prefill_step = ctx
+        if dummy_run:
+            super()._run_multi_step_decode(  # type: ignore[misc]
+                input_batch,
+                num_rejected,
+                num_reqs,
+                skip_attn,
+                dp_sync_state,
+                seq_lens_cpu_upper_bound,
+                is_profile,
+                num_speculative_steps,
+            )
+            return
+
+        K = self._llr_num_spec_steps
+        token_ids = self.req_states.all_token_ids.gpu
+        total_len = self.req_states.total_len.gpu
+        st = self.llr_state
+        adaptive = bool(getattr(self, "enable_adaptive_verification", False))
+        keep_neural_conf = bool(adaptive and getattr(self, "acceptance_estimator", None) is not None)
+
+        # 1. Local suffix scan + pre-decode Fast-Path check (dual-confirmed with step-0 neural draft).
+        self._run_llr_precheck(input_batch, num_reqs, num_sampled, last_sampled, temperature, adaptive)
+
+        # 2. Zero-Sync-Prefill Fast-Path Skip: ONLY synchronize `.item()` on pure-decode low-batch
+        #    steps (`not is_prefill_step` and `num_reqs <= fast_path_skip_max_batch`). Prefill waves
+        #    and high-concurrency batches stay 100% asynchronous with zero CPU-GPU pipeline stalls!
+        if (
+            self._llr_enable_fast_path_skip
+            and not is_prefill_step
+            and num_reqs <= self._llr_fp_skip_max_batch
+            and self.dp_size == 1
+            and int(self._llr_fp_count.item()) == num_reqs
+        ):
+            self.draft_tokens[:num_reqs, :K].copy_(self._llr_fp_drafts[:num_reqs, :K])
+            if adaptive:
+                self.draft_token_confidence_probs[:num_reqs, :K].copy_(
+                    self._llr_fp_conf[:num_reqs, :K]
+                )
+            st.stats[8] += 1
+            return
+
+        # 3. Execute ONLY `eff_steps - 1` CUDA-graphed neural decode steps!
+        if eff_steps > 1:
+            super()._run_multi_step_decode(  # type: ignore[misc]
+                input_batch,
+                num_rejected,
+                num_reqs,
+                skip_attn,
+                dp_sync_state,
+                seq_lens_cpu_upper_bound,
+                is_profile,
+                num_speculative_steps,
+            )
+
+        # 4. Merge Fast-Path rows + extend neural rows [eff_steps .. K-1] via Mid-Chain
+        #    Suffix / Tier-2 Corpus / Rolling-Tail Re-Anchor & GPU 3-Gram Bank!
+        _llr_eagle_v2_postmerge_kernel[(num_reqs,)](
+            token_ids,
+            token_ids.stride(0),
+            input_batch.idx_mapping,
+            total_len,
+            st.req_gen,
+            num_sampled,
+            last_sampled.view(-1),
+            temperature.view(-1),
+            self.draft_tokens,
+            self.draft_tokens.stride(0),
+            self.draft_token_confidence_probs,
+            self.draft_token_confidence_probs.stride(0),
+            self._llr_fp_drafts,
+            self._llr_fp_conf,
+            self._llr_fp_mask,
+            self._llr_corpus,
+            self._llr_corpus_len,
+            self._llr_table,
+            st.rtail_toks,
+            st.rtail_len,
+            st.rtail_age,
+            st.bank3_key,
+            st.bank3_val,
+            st.bank2_key,
+            st.bank2_val,
+            st.stats,
+            HAS_CORPUS=self._llr_has_corpus,
+            ADAPTIVE=adaptive,
+            KEEP_NEURAL_CONF=keep_neural_conf,
+            ENABLE_REGRAFT=st.enable_regraft,
+            ENABLE_BANK=st.enable_bank,
+            TENANT_ISOLATION=st.tenant_isolation,
+            VOCAB_SIZE=st.vocab_size,
+            K=K,
+            EAGLE_STEPS=eff_steps,
+            NUM_BUCKETS=self._llr_num_buckets,
+            SLOTS=_BUCKET_SLOTS,
+            MAX_RTAIL_AGE=_MAX_ROLLING_TAIL_AGE,
+            HASH_MUL=_HASH_MUL,
+            BANK_MASK=_BANK_MASK,
+            TOK_BITS=_TOK_BITS,
+            TOK_MASK=_TOK_MASK,
+            TOK_LIMIT=_TOK_LIMIT,
+            SCAN_BLOCK=256,
+            num_warps=4,
+        )
+
+    @torch.inference_mode()
+    def propose(self, *args: Any, **kwargs: Any) -> torch.Tensor:
+        dummy_run = bool(kwargs.get("dummy_run", False))
+        input_batch = args[0] if len(args) > 0 else kwargs.get("input_batch")
+        num_sampled = args[5] if len(args) > 5 else kwargs.get("num_sampled")
+        last_sampled = args[7] if len(args) > 7 else kwargs.get("last_sampled")
+        temperature = args[9] if len(args) > 9 else kwargs.get("temperature")
+        is_prefill_step = False
+        if input_batch is not None and hasattr(input_batch, "num_scheduled_tokens"):
+            try:
+                is_prefill_step = bool(
+                    int(input_batch.num_scheduled_tokens.max()) > self._llr_num_spec_steps + 1
+                )
+            except Exception:
+                is_prefill_step = False
+        if num_sampled is not None and last_sampled is not None and temperature is not None:
+            self._llr_step_ctx = (num_sampled, last_sampled, temperature, dummy_run, is_prefill_step)
+        else:
+            self._llr_step_ctx = None
+        try:
+            return super().propose(*args, **kwargs)  # type: ignore[misc]
+        finally:
+            self._llr_step_ctx = None
+
+
+class _LLRParallelDraftMixin(_LLRSharedOverlayMixin):
+    """Zero-Sync GPU LLR Overlay Mixin for Parallel Block Drafters (DFlash, DSpark, MultiModuleMTP).
+
+    Preserves the parallel drafter's native context KV cache, CUDA graphs, and confidence heads
+    100% intact, then applies a zero-host-sync GPU Triton overlay for high-confidence Suffix,
+    Repo Corpus, Exact Del Spines, Rolling Rejected-Tail Re-Anchoring, and 3-Gram Bank tails
+    on greedy requests.
+    """
+
+    def __init__(
+        self,
+        vllm_config: "VllmConfig",
+        device: torch.device,
+        req_states: "RequestState",
+    ):
+        super().__init__(vllm_config, device)  # type: ignore[misc]
+        self._init_llr_overlay(vllm_config, device, req_states)
+
+    @torch.inference_mode()
+    def propose(self, *args: Any, **kwargs: Any) -> torch.Tensor:
+        drafts = super().propose(*args, **kwargs)  # type: ignore[misc]
+        dummy_run = bool(kwargs.get("dummy_run", False))
+        is_profile = bool(kwargs.get("is_profile", False))
+        if (
+            dummy_run
+            or is_profile
+            or not HAS_TRITON
+            or getattr(self, "draft_logits", None) is not None
+        ):
+            return drafts
+
+        input_batch = args[0] if len(args) > 0 else kwargs.get("input_batch")
+        num_sampled = args[5] if len(args) > 5 else kwargs.get("num_sampled")
+        last_sampled = args[7] if len(args) > 7 else kwargs.get("last_sampled")
+        temperature = args[9] if len(args) > 9 else kwargs.get("temperature")
+        if (
+            input_batch is None
+            or input_batch.num_reqs <= 0
+            or num_sampled is None
+            or last_sampled is None
+            or temperature is None
+        ):
+            return drafts
+
+        num_reqs = input_batch.num_reqs
+        adaptive = bool(getattr(self, "enable_adaptive_verification", False))
+        self._run_llr_precheck(input_batch, num_reqs, num_sampled, last_sampled, temperature, adaptive)
+        _llr_parallel_merge_kernel[(num_reqs,)](
+            input_batch.idx_mapping,
+            num_sampled,
+            temperature.view(-1),
+            self.draft_tokens,
+            self.draft_tokens.stride(0),
+            self.draft_token_confidence_probs,
+            self.draft_token_confidence_probs.stride(0),
+            self._llr_fp_drafts,
+            self._llr_fp_conf,
+            self._llr_fp_mask,
+            self._llr_fp_valid_len,
+            ADAPTIVE=adaptive,
+            K=self._llr_num_spec_steps,
+            MIN_OVERLAY_LEN=self._llr_parallel_min_overlay,
+            num_warps=2,
+        )
+        return self.draft_tokens[:num_reqs]
+
+
+# Concrete speculator classes (gracefully guarded if optional vLLM base classes are absent).
 class LLREagle3Speculator:
     """Fallback placeholder when EagleSpeculator is unavailable."""
 
 
+class LLREagleSpeculator:
+    """Fallback placeholder when EagleSpeculator is unavailable."""
+
+
+class LLRDraftModelSpeculator:
+    """Fallback placeholder when StandaloneARSpeculator is unavailable."""
+
+
+class LLRMTPSpeculator:
+    """Fallback placeholder when MTPSpeculator is unavailable."""
+
+
+class LLRMultiModuleMTPSpeculator:
+    """Fallback placeholder when MultiModuleMTPSpeculator is unavailable."""
+
+
+class LLRDFlashSpeculator:
+    """Fallback placeholder when DFlashSpeculator is unavailable."""
+
+
+class LLRDSparkSpeculator:
+    """Fallback placeholder when DSparkSpeculator is unavailable."""
+
+
 try:
-    from vllm.utils.torch_utils import async_tensor_h2d as _async_tensor_h2d
-    from vllm.v1.worker.gpu.spec_decode.eagle.speculator import EagleSpeculator as _BaseEagleSpeculator
+    from vllm.v1.worker.gpu.spec_decode.eagle.speculator import (
+        EagleSpeculator as _BaseEagleSpeculator,
+    )
 
-    class LLREagle3Speculator(_BaseEagleSpeculator):  # type: ignore[no-redef]
-        """Production vLLM V1 Neural EAGLE-3 + LLR v2 Speculator (Zero-Patch).
+    class LLREagle3Speculator(_LLRAutoRegressiveMixin, _BaseEagleSpeculator):  # type: ignore[no-redef]
+        """Ultimate vLLM V1 EAGLE-3 + GPU Triton LLR Speculator (Zero-Patch)."""
 
-        Combines five zero-patch GPU accelerations on top of vLLM's native
-        ``EagleSpeculator``:
-        1. Zero-Decode Suffix/Corpus/Del Fast-Path Bypass: right after EAGLE-3's
-           1-pass KV-sync prefill (which also gives ``eagle_d0``), checks local
-           suffix, cross-request GPU corpus, dual-confirmed 2-token suffix
-           (``sfx_t0 == eagle_d0``), exact Del spines, and rolling rejected-tail
-           re-anchoring. When all active requests hit Fast-Path, skips
-           ``_run_multi_step_decode`` completely (0 EAGLE-3 decode steps!).
-        2. Decoupled ``eagle_steps`` CUDA Graph: caps EAGLE-3 multi-step decode
-           to ``eagle_steps`` (default ``min(K, 4)`` when ``K >= 6``) inside
-           vLLM's native full CUDA graph so ``K=16`` Suffix Fast-Paths never pay
-           15 sequential EAGLE-3 decode steps on non-suffix prompts.
-        3. Mid-Chain Suffix & Rolling Rejected-Tail Re-Anchor: extends slots
-           ``[eagle_steps .. K-1]`` by matching EAGLE-3's predicted tail
-           ``(d_{e-3}, d_{e-2}, d_{e-1})`` against request history & rejected tails.
-        4. Online GPU 3-Gram / 2-Gram Target Bank + Cross-Request GPU Corpus:
-           fills remaining tail slots from prompt, committed, and rejected logits
-           with optional ``VLLM_LLR_CORPUS_PATH`` pre-warming & tenant isolation.
-        5. Strict Losslessness: leaves ``RejectionSampler`` math untouched and
-           gates overlay strictly to greedy requests (``temperature == 0``).
-        """
+        _llr_default_quantize_fp8 = True
+        _llr_default_ar_steps = 5
 
-        def __init__(
-            self,
-            vllm_config: "VllmConfig",
-            device: torch.device,
-            req_states: "RequestState",
-        ):
-            super().__init__(vllm_config, device)
-            self.req_states = req_states
-            # LLR's Triton kernels write exact per-slot confidences directly into
-            # `self.draft_token_confidence_probs` (Fast-Path Suffix + EAGLE-3 +
-            # Mid-Chain + 0.0 for unfilled fallback slots), avoiding 2 extra
-            # log-odds Triton passes per EAGLE step.
-            self.use_acceptance_estimator = False
-            self.draft_token_confidence_probs.zero_()
-            spec = vllm_config.speculative_config
-            assert spec is not None
-            opts = dict(getattr(spec, "speculator_options", None) or {})
-            self._llr_max_num_reqs = int(vllm_config.scheduler_config.max_num_seqs)
-            self._llr_max_model_len = int(vllm_config.model_config.max_model_len)
-            self._llr_num_spec_steps = int(spec.num_speculative_tokens)
-            self.min_suffix_len = int(opts.get("min_suffix_len", 4))
-            self.max_depth = int(opts.get("max_suffix_depth", 24))
+    class LLREagleSpeculator(_LLRAutoRegressiveMixin, _BaseEagleSpeculator):  # type: ignore[no-redef]
+        """Ultimate vLLM V1 EAGLE (v1/v2) + GPU Triton LLR Speculator (Zero-Patch)."""
 
-            env_fp8 = os.environ.get("VLLM_LLR_QUANTIZE_DRAFT_FP8", "").strip().lower()
-            if env_fp8 in ("0", "false", "no", "off"):
-                want_fp8 = False
-            elif env_fp8 in ("1", "true", "yes", "on"):
-                want_fp8 = True
-            else:
-                want_fp8 = bool(opts.get("quantize_draft_fp8", True))
-            self._llr_quantize_draft_fp8 = want_fp8
-            self._llr_lm_head_fp8 = False
+        _llr_default_quantize_fp8 = True
+        _llr_default_ar_steps = 5
 
-            env_es = os.environ.get("VLLM_LLR_EAGLE_STEPS", "").strip()
-            default_es = (
-                min(self._llr_num_spec_steps, 4)
-                if self._llr_num_spec_steps >= 6
-                else self._llr_num_spec_steps
-            )
-            req_es = int(opts.get("eagle_steps", int(env_es) if env_es else default_es))
-            self._llr_eagle_steps = max(1, min(self._llr_num_spec_steps, req_es))
-            self._llr_enable_fast_path_skip = bool(opts.get("enable_fast_path_skip", True))
+except Exception:
+    pass
 
-            env_iso = os.environ.get("VLLM_LLR_TENANT_ISOLATION", "0").strip().lower() in (
-                "1", "true", "yes", "on",
-            )
-            tenant_isolation = bool(opts.get("tenant_isolation", env_iso))
-            self._llr_has_corpus = bool(opts.get("enable_corpus", not tenant_isolation)) and (
-                not tenant_isolation
-            )
+try:
+    from vllm.v1.worker.gpu.spec_decode.standalone_ar.speculator import (
+        StandaloneARSpeculator as _BaseStandaloneARSpeculator,
+    )
 
-            L = self._llr_max_model_len
-            self.block_l = 256 if L >= 1024 else (128 if L >= 256 else max(16, triton.next_power_of_2(max(L, 1))))
-            self.n_blocks = triton.cdiv(L, self.block_l)
-            self.suffix_scratch = torch.zeros(
-                (self._llr_max_num_reqs, self.n_blocks), dtype=torch.int64, device=device
-            )
+    class LLRDraftModelSpeculator(_LLRAutoRegressiveMixin, _BaseStandaloneARSpeculator):  # type: ignore[no-redef]
+        """Ultimate vLLM V1 Standalone Small Draft LLM + GPU Triton LLR Speculator (Zero-Patch)."""
 
-            # Fast-Path staging buffers (~24 KiB)
-            self._llr_fp_drafts = torch.zeros(
-                (self._llr_max_num_reqs, self._llr_num_spec_steps), dtype=torch.int64, device=device
-            )
-            self._llr_fp_conf = torch.zeros(
-                (self._llr_max_num_reqs, self._llr_num_spec_steps), dtype=torch.float32, device=device
-            )
-            self._llr_fp_mask = torch.zeros(self._llr_max_num_reqs, dtype=torch.int8, device=device)
-            self._llr_fp_count = torch.zeros(1, dtype=torch.int32, device=device)
-            self._llr_step_ctx: tuple[Any, ...] | None = None
+        _llr_default_quantize_fp8 = False
+        _llr_default_ar_steps = 4
 
-            # Cross-request GPU Corpus Ring (~3.0 MiB)
-            self._llr_corpus_len = int(opts.get("corpus_tokens", 262144))
-            self._llr_num_buckets = 16384
-            self._llr_corpus = torch.full(
-                (self._llr_corpus_len,), -1, dtype=torch.int32, device=device
-            )
-            self._llr_table = torch.full(
-                (2, self._llr_num_buckets, _BUCKET_SLOTS), -1, dtype=torch.int64, device=device
-            )
-            self._llr_corpus_head = torch.zeros(1, dtype=torch.int64, device=device)
-            self._llr_doc_seq = torch.zeros(1, dtype=torch.int64, device=device)
-            self._llr_ingest_out = torch.zeros(2, dtype=torch.int64, device=device)
-            self._llr_num_docs = 0
+except Exception:
+    pass
 
-            self.llr_state = _LLRGPUState(
-                max_num_reqs=self._llr_max_num_reqs,
-                num_spec_steps=self._llr_num_spec_steps,
-                vocab_size=int(vllm_config.model_config.get_vocab_size()),
-                device=device,
-                enable_regraft=bool(opts.get("enable_regraft", True)),
-                enable_bank=bool(opts.get("enable_ngram_bank", True)),
-                tenant_isolation=tenant_isolation,
-            )
+try:
+    from vllm.v1.worker.gpu.spec_decode.mtp.speculator import MTPSpeculator as _BaseMTPSpeculator
 
-            corpus_path = str(
-                opts.get("corpus_path", "") or os.environ.get("VLLM_LLR_CORPUS_PATH", "")
-            ).strip()
-            self._preloaded_corpus_path: str = (
-                corpus_path if (corpus_path and pathlib.Path(corpus_path).is_file()) else ""
-            )
-            if self._preloaded_corpus_path:
-                self._preload_repo_corpus(self._preloaded_corpus_path)
+    class LLRMTPSpeculator(_LLRAutoRegressiveMixin, _BaseMTPSpeculator):  # type: ignore[no-redef]
+        """Ultimate vLLM V1 Built-in MTP + GPU Triton LLR Speculator (Zero-Patch)."""
 
-            _ensure_rejection_sampler_hook()
-            _ACTIVE_LLR_SPECULATORS[id(self.req_states)] = weakref.ref(self)
-            logger.info(
-                "Initialized LLREagle3Speculator v3 (K=%d, eagle_steps=%d, min_suffix_len=%d, "
-                "fp8_draft=%s, adaptive=%s, fast_path_skip=%s, bank=%s, corpus=%s, tenant_isolation=%s).",
-                self._llr_num_spec_steps,
-                self._llr_eagle_steps,
-                self.min_suffix_len,
-                self._llr_quantize_draft_fp8,
-                self.enable_adaptive_verification,
-                self._llr_enable_fast_path_skip,
-                self.llr_state.enable_bank,
-                self._llr_has_corpus,
-                tenant_isolation,
-            )
+        _llr_default_quantize_fp8 = False
+        _llr_default_ar_steps = 5
 
-        def load_model(self, target_model: torch.nn.Module) -> None:
-            super().load_model(target_model)
-            if not self._llr_quantize_draft_fp8 or not torch.cuda.is_available():
-                return
-            try:
-                major, minor = torch.cuda.get_device_capability(self.device)
-                if major * 10 + minor < 89:
-                    return
-                lm_head = getattr(self.model, "lm_head", None)
-                if lm_head is None:
-                    return
-                from vllm.model_executor.layers.linear import UnquantizedLinearMethod
-                from vllm.model_executor.layers.quantization.online.lm_head import (
-                    quantized_lm_head_copy,
-                )
-                from vllm.model_executor.layers.vocab_parallel_embedding import (
-                    ParallelLMHead,
-                    UnquantizedEmbeddingMethod,
-                )
+except Exception:
+    pass
 
-                if (
-                    isinstance(lm_head, ParallelLMHead)
-                    and isinstance(
-                        getattr(lm_head, "quant_method", None),
-                        (UnquantizedEmbeddingMethod, UnquantizedLinearMethod),
-                    )
-                    and getattr(lm_head, "bias", None) is None
-                    and lm_head.weight.dtype in (torch.float16, torch.bfloat16)
-                ):
-                    self.model.lm_head = quantized_lm_head_copy(lm_head, "fp8")
-                    self._llr_lm_head_fp8 = True
-                    logger.info(
-                        "LLREagle3Speculator v3 quantized draft lm_head to SM89 FP8 (%dx%d, 0%% target impact).",
-                        self.model.lm_head.output_size_per_partition,
-                        self.model.lm_head.input_size_per_partition,
-                    )
-            except Exception as exc:
-                logger.warning(
-                    "LLREagle3Speculator v3 skipped draft lm_head FP8 quantization (%s); keeping BF16 lm_head.",
-                    exc,
-                )
+try:
+    from vllm.v1.worker.gpu.spec_decode.multi_module_mtp.speculator import (
+        MultiModuleMTPSpeculator as _BaseMultiModuleMTPSpeculator,
+    )
 
-        def _preload_repo_corpus(self, path: str) -> None:
-            from .repo_indexer import RepoCorpusIndexer
+    class LLRMultiModuleMTPSpeculator(_LLRParallelDraftMixin, _BaseMultiModuleMTPSpeculator):  # type: ignore[no-redef]
+        """Ultimate vLLM V1 Multi-Module MTP + Zero-Sync GPU Triton LLR Overlay (Zero-Patch)."""
 
-            seqs = RepoCorpusIndexer.load_sequences(path)
-            if not seqs:
-                return
-            n_bank = self.llr_state.preload_sequences_into_bank(seqs)
-            if self._llr_has_corpus and HAS_TRITON:
-                flat: list[int] = []
-                max_cap = max(0, self._llr_corpus_len - 1)
-                for seq in seqs:
-                    if len(flat) + len(seq) + 1 > max_cap:
-                        break
-                    flat.extend(int(t) for t in seq)
-                    flat.append(-1)
-                if flat:
-                    doc_len = len(flat)
-                    tmp_ids = torch.tensor([flat], dtype=torch.int32, device=self.device)
-                    tmp_lens = torch.tensor([doc_len], dtype=torch.int32, device=self.device)
-                    docs_gpu = torch.tensor([0, 0], dtype=torch.int32, device=self.device)
-                    _suffix_ingest_kernel[(1, triton.cdiv(doc_len, _INGEST_BLOCK))](
-                        tmp_ids,
-                        tmp_ids.stride(0),
-                        docs_gpu,
-                        1,
-                        tmp_lens,
-                        self._llr_corpus,
-                        self._llr_corpus_len,
-                        self._llr_corpus_head,
-                        self._llr_doc_seq,
-                        self._llr_ingest_out[0:1],
-                        self._llr_ingest_out[1:2],
-                        self._llr_table,
-                        HASH_MUL=_HASH_MUL,
-                        NUM_BUCKETS=self._llr_num_buckets,
-                        SLOTS=_BUCKET_SLOTS,
-                        BLOCK=_INGEST_BLOCK,
-                        num_warps=4,
-                    )
-                    self._llr_corpus_head.copy_(self._llr_ingest_out[0:1])
-                    self._llr_doc_seq.copy_(self._llr_ingest_out[1:2])
-                    self._llr_num_docs += 1
-            logger.info(
-                "LLREagle3Speculator preloaded %d repo sequences (%d 3-grams) from %s.",
-                len(seqs),
-                n_bank,
-                path,
-            )
+        _llr_default_quantize_fp8 = False
 
-        def harvest_rejected_logits(
-            self,
-            logits: torch.Tensor,
-            input_batch: "InputBatch",
-            sampler_output: "SamplerOutput",
-        ) -> None:
-            self.llr_state.harvest(logits, input_batch, sampler_output, self.req_states)
+except Exception:
+    pass
 
-        def add_request(self, req_index: int) -> None:
-            self.llr_state.bump_slot_gen(req_index)
+try:
+    from vllm.v1.worker.gpu.spec_decode.dflash.speculator import (
+        DFlashSpeculator as _BaseDFlashSpeculator,
+    )
 
-        def on_requests_finished(self, finished_req_ids: Any) -> None:
-            if not self._llr_has_corpus or not HAS_TRITON or not finished_req_ids:
-                return
-            req_states = self.req_states
-            docs: list[int] = []
-            for req_id in sorted(finished_req_ids):
-                slot = req_states.req_id_to_index.get(req_id)
-                if slot is None:
-                    continue
-                start = max(int(req_states.prompt_len.np[slot]) - _PROMPT_CONTEXT, 0)
-                docs += [slot, start]
-            if not docs:
-                return
-            num_docs = len(docs) // 2
-            if self._llr_num_docs + num_docs >= 1 << 31:
-                self._llr_table.fill_(-1)
-                self._llr_doc_seq.zero_()
-                self._llr_num_docs = 0
-            self._llr_num_docs += num_docs
-            docs_gpu = _async_tensor_h2d(docs, self.device, torch.int32)
-            token_ids = req_states.all_token_ids.gpu
-            _suffix_ingest_kernel[
-                (num_docs, triton.cdiv(self._llr_max_model_len, _INGEST_BLOCK))
-            ](
-                token_ids,
-                token_ids.stride(0),
-                docs_gpu,
-                num_docs,
-                req_states.total_len.gpu,
-                self._llr_corpus,
-                self._llr_corpus_len,
-                self._llr_corpus_head,
-                self._llr_doc_seq,
-                self._llr_ingest_out[0:1],
-                self._llr_ingest_out[1:2],
-                self._llr_table,
-                HASH_MUL=_HASH_MUL,
-                NUM_BUCKETS=self._llr_num_buckets,
-                SLOTS=_BUCKET_SLOTS,
-                BLOCK=_INGEST_BLOCK,
-                num_warps=4,
-            )
-            self._llr_corpus_head.copy_(self._llr_ingest_out[0:1])
-            self._llr_doc_seq.copy_(self._llr_ingest_out[1:2])
+    class LLRDFlashSpeculator(_LLRParallelDraftMixin, _BaseDFlashSpeculator):  # type: ignore[no-redef]
+        """Ultimate vLLM V1 DFlash Block-Diffusion + Zero-Sync GPU Triton LLR Overlay (Zero-Patch)."""
 
-        def reset_state(self) -> None:
-            self.llr_state.reset()
-            self._llr_corpus.fill_(-1)
-            self._llr_table.fill_(-1)
-            self._llr_corpus_head.zero_()
-            self._llr_doc_seq.zero_()
-            self._llr_num_docs = 0
-            if self._preloaded_corpus_path:
-                self._preload_repo_corpus(self._preloaded_corpus_path)
+        _llr_default_quantize_fp8 = False
 
-        def get_llr_stats(self) -> dict[str, int]:
-            d = self.llr_state.get_stats()
-            d["lm_head_fp8"] = int(self._llr_lm_head_fp8)
-            d["adaptive_verification"] = int(bool(self.enable_adaptive_verification))
-            return d
+except Exception:
+    pass
 
-        def _fused_multi_step_decode(
-            self,
-            num_reqs: int,
-            num_tokens_padded: int,
-            attn_metadata: dict[str, Any] | None,
-            slot_mappings: dict[str, torch.Tensor] | None,
-            num_tokens_across_dp: torch.Tensor | None,
-            cudagraph_runtime_mode: Any,
-            num_speculative_steps: int,
-        ) -> None:
-            eff_steps = min(num_speculative_steps, self._llr_eagle_steps)
-            super()._fused_multi_step_decode(
-                num_reqs,
-                num_tokens_padded,
-                attn_metadata,
-                slot_mappings,
-                num_tokens_across_dp,
-                cudagraph_runtime_mode,
-                eff_steps,
-            )
+try:
+    from vllm.v1.worker.gpu.spec_decode.dspark.speculator import (
+        DSparkSpeculator as _BaseDSparkSpeculator,
+    )
 
-        def _multi_step_decode(
-            self,
-            num_reqs: int,
-            skip_attn: bool,
-            batch_desc: Any,
-            num_tokens_across_dp: torch.Tensor | None,
-            seq_lens_cpu_upper_bound: torch.Tensor,
-            num_speculative_steps: int,
-        ) -> None:
-            eff_steps = min(num_speculative_steps, self._llr_eagle_steps)
-            super()._multi_step_decode(
-                num_reqs,
-                skip_attn,
-                batch_desc,
-                num_tokens_across_dp,
-                seq_lens_cpu_upper_bound,
-                eff_steps,
-            )
+    class LLRDSparkSpeculator(_LLRParallelDraftMixin, _BaseDSparkSpeculator):  # type: ignore[no-redef]
+        """Ultimate vLLM V1 DSpark Parallel Draft + Zero-Sync GPU Triton LLR Overlay (Zero-Patch)."""
 
-        def _run_multi_step_decode(
-            self,
-            input_batch: "InputBatch",
-            num_rejected: torch.Tensor,
-            num_reqs: int,
-            skip_attn: bool,
-            dp_sync_state: Any,
-            seq_lens_cpu_upper_bound: torch.Tensor,
-            is_profile: bool,
-            num_speculative_steps: int,
-        ) -> None:
-            ctx = self._llr_step_ctx
-            eff_steps = min(num_speculative_steps, self._llr_eagle_steps)
-            if (
-                ctx is None
-                or not HAS_TRITON
-                or self.draft_logits is not None
-                or num_reqs <= 0
-                or is_profile
-            ):
-                super()._run_multi_step_decode(
-                    input_batch,
-                    num_rejected,
-                    num_reqs,
-                    skip_attn,
-                    dp_sync_state,
-                    seq_lens_cpu_upper_bound,
-                    is_profile,
-                    num_speculative_steps,
-                )
-                return
-
-            num_sampled, last_sampled, temperature, dummy_run = ctx
-            if dummy_run:
-                super()._run_multi_step_decode(
-                    input_batch,
-                    num_rejected,
-                    num_reqs,
-                    skip_attn,
-                    dp_sync_state,
-                    seq_lens_cpu_upper_bound,
-                    is_profile,
-                    num_speculative_steps,
-                )
-                return
-
-            K = self._llr_num_spec_steps
-            k_po2 = max(1, triton.next_power_of_2(K))
-            token_ids = self.req_states.all_token_ids.gpu
-            total_len = self.req_states.total_len.gpu
-            st = self.llr_state
-            adaptive = bool(self.enable_adaptive_verification)
-
-            # 1. Local suffix scan + pre-decode Fast-Path check (uses EAGLE-3's
-            #    1-pass prefill token `self.draft_tokens[:, 0]` for dual confirmation!).
-            _suffix_local_scan_kernel[(num_reqs, self.n_blocks)](
-                token_ids,
-                token_ids.stride(0),
-                input_batch.idx_mapping,
-                total_len,
-                num_sampled,
-                self.suffix_scratch,
-                self.suffix_scratch.stride(0),
-                self._llr_max_model_len + 1,
-                MAX_DEPTH=self.max_depth,
-                BLOCK=self.block_l,
-                num_warps=4,
-            )
-            self._llr_fp_count.zero_()
-            _llr_eagle_v2_precheck_kernel[(num_reqs,)](
-                token_ids,
-                token_ids.stride(0),
-                input_batch.idx_mapping,
-                total_len,
-                st.req_gen,
-                num_sampled,
-                last_sampled.view(-1),
-                temperature.view(-1),
-                self.draft_tokens,
-                self.draft_tokens.stride(0),
-                self.suffix_scratch,
-                self.suffix_scratch.stride(0),
-                self.n_blocks,
-                self._llr_max_model_len + 1,
-                self._llr_corpus,
-                self._llr_corpus_len,
-                self._llr_table,
-                st.spine_toks,
-                st.spine_len,
-                st.spine_kind,
-                st.spine_anchor,
-                st.rtail_toks,
-                st.rtail_len,
-                st.rtail_age,
-                st.bank3_key,
-                st.bank3_val,
-                st.bank2_key,
-                st.bank2_val,
-                self._llr_fp_drafts,
-                self._llr_fp_conf,
-                self._llr_fp_mask,
-                self._llr_fp_count,
-                st.stats,
-                HAS_CORPUS=self._llr_has_corpus,
-                ADAPTIVE=adaptive,
-                ENABLE_REGRAFT=st.enable_regraft,
-                ENABLE_BANK=st.enable_bank,
-                TENANT_ISOLATION=st.tenant_isolation,
-                MIN_SUFFIX_LEN=self.min_suffix_len,
-                VOCAB_SIZE=st.vocab_size,
-                K=K,
-                K_PO2=k_po2,
-                NB_PO2=max(1, triton.next_power_of_2(self.n_blocks)),
-                NUM_BUCKETS=self._llr_num_buckets,
-                SLOTS=_BUCKET_SLOTS,
-                MAX_DEPTH=self.max_depth,
-                DEPTH_PO2=max(1, triton.next_power_of_2(self.max_depth)),
-                MAX_RTAIL_AGE=_MAX_ROLLING_TAIL_AGE,
-                HASH_MUL=_HASH_MUL,
-                BANK_MASK=_BANK_MASK,
-                TOK_BITS=_TOK_BITS,
-                TOK_MASK=_TOK_MASK,
-                TOK_LIMIT=_TOK_LIMIT,
-                num_warps=4,
-            )
-
-            # 2. Batch Zero-Decode Fast-Path Bypass: skip EAGLE-3 multi-step decode
-            #    completely when all active requests hit Fast-Path!
-            if (
-                self._llr_enable_fast_path_skip
-                and self.dp_size == 1
-                and int(self._llr_fp_count.item()) == num_reqs
-            ):
-                self.draft_tokens[:num_reqs, :K].copy_(self._llr_fp_drafts[:num_reqs, :K])
-                if adaptive:
-                    self.draft_token_confidence_probs[:num_reqs, :K].copy_(
-                        self._llr_fp_conf[:num_reqs, :K]
-                    )
-                st.stats[8] += 1
-                return
-
-            # 3. Otherwise execute ONLY `eff_steps - 1` CUDA-graphed EAGLE-3 decode steps!
-            #    (Pass original `num_speculative_steps` so CUDA-graph lookup matches capture;
-            #    `_fused_multi_step_decode` / `_multi_step_decode` clamp to `eff_steps`.)
-            if eff_steps > 1:
-                super()._run_multi_step_decode(
-                    input_batch,
-                    num_rejected,
-                    num_reqs,
-                    skip_attn,
-                    dp_sync_state,
-                    seq_lens_cpu_upper_bound,
-                    is_profile,
-                    num_speculative_steps,
-                )
-
-            # 4. Merge Fast-Path rows + extend EAGLE-3 rows [eff_steps .. K-1] via
-            #    Mid-Chain Suffix / Tier-2 Corpus / Rolling Tail Re-Anchor & GPU 3-Gram Bank!
-            _llr_eagle_v2_postmerge_kernel[(num_reqs,)](
-                token_ids,
-                token_ids.stride(0),
-                input_batch.idx_mapping,
-                total_len,
-                st.req_gen,
-                num_sampled,
-                last_sampled.view(-1),
-                temperature.view(-1),
-                self.draft_tokens,
-                self.draft_tokens.stride(0),
-                self.draft_token_confidence_probs,
-                self.draft_token_confidence_probs.stride(0),
-                self._llr_fp_drafts,
-                self._llr_fp_conf,
-                self._llr_fp_mask,
-                self._llr_corpus,
-                self._llr_corpus_len,
-                self._llr_table,
-                st.rtail_toks,
-                st.rtail_len,
-                st.rtail_age,
-                st.bank3_key,
-                st.bank3_val,
-                st.bank2_key,
-                st.bank2_val,
-                st.stats,
-                HAS_CORPUS=self._llr_has_corpus,
-                ADAPTIVE=adaptive,
-                ENABLE_REGRAFT=st.enable_regraft,
-                ENABLE_BANK=st.enable_bank,
-                TENANT_ISOLATION=st.tenant_isolation,
-                VOCAB_SIZE=st.vocab_size,
-                K=K,
-                EAGLE_STEPS=eff_steps,
-                NUM_BUCKETS=self._llr_num_buckets,
-                SLOTS=_BUCKET_SLOTS,
-                MAX_RTAIL_AGE=_MAX_ROLLING_TAIL_AGE,
-                HASH_MUL=_HASH_MUL,
-                BANK_MASK=_BANK_MASK,
-                TOK_BITS=_TOK_BITS,
-                TOK_MASK=_TOK_MASK,
-                TOK_LIMIT=_TOK_LIMIT,
-                SCAN_BLOCK=256,
-                num_warps=4,
-            )
-
-        @torch.inference_mode()
-        def propose(self, *args: Any, **kwargs: Any) -> torch.Tensor:
-            dummy_run = bool(kwargs.get("dummy_run", False))
-            num_sampled = args[5] if len(args) > 5 else kwargs.get("num_sampled")
-            last_sampled = args[7] if len(args) > 7 else kwargs.get("last_sampled")
-            temperature = args[9] if len(args) > 9 else kwargs.get("temperature")
-            if num_sampled is not None and last_sampled is not None and temperature is not None:
-                self._llr_step_ctx = (num_sampled, last_sampled, temperature, dummy_run)
-            else:
-                self._llr_step_ctx = None
-            try:
-                return super().propose(*args, **kwargs)
-            finally:
-                self._llr_step_ctx = None
+        _llr_default_quantize_fp8 = False
 
 except Exception:
     pass

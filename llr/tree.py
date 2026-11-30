@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 import torch
 
-Lineage = Literal["ins", "sub", "del", "suffix", "bank", "draft"]
+Lineage = Literal["ins", "sub", "del", "suffix", "bank", "recycle", "draft"]
 
 
 @dataclass

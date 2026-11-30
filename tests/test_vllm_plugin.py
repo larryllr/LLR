@@ -47,13 +47,123 @@ def test_vllm_plugin_register_graceful_without_or_with_vllm(monkeypatch: pytest.
 
         assert "llr" in methods
         assert "llr_eagle3" in methods
+        assert "llr_dflash" in methods
+        assert "llr_dspark" in methods
+        assert "llr_mtp" in methods
+        assert "llr_draft_model" in methods
         assert "llr" in registered_speculative_methods()
         cfg_cls = get_custom_speculator_config_class("llr")
         assert cfg_cls is not None
         assert cfg_cls.base_method == "suffix"
         assert cfg_cls.speculator_class == "llr.plugins.vllm_llr_kernels.LLRSpeculator"
+
+        # Verify all specialized speculator classes import cleanly and inherit from vLLM BaseSpeculator
+        from vllm.v1.worker.gpu.spec_decode.speculator import BaseSpeculator
+        from llr.plugins.vllm_llr_kernels import (
+            LLRDFlashSpeculator,
+            LLRDSparkSpeculator,
+            LLRDraftModelSpeculator,
+            LLREagle3Speculator,
+            LLREagleSpeculator,
+            LLRMTPSpeculator,
+            LLRMultiModuleMTPSpeculator,
+            LLRSpeculator,
+        )
+
+        for cls in (
+            LLRSpeculator,
+            LLREagle3Speculator,
+            LLREagleSpeculator,
+            LLRDraftModelSpeculator,
+            LLRMTPSpeculator,
+            LLRMultiModuleMTPSpeculator,
+            LLRDFlashSpeculator,
+            LLRDSparkSpeculator,
+        ):
+            assert issubclass(cls, BaseSpeculator), f"{cls.__name__} must subclass BaseSpeculator"
     except ImportError:
         assert methods == []
+
+
+def test_vllm_universal_llr_auto_dispatch_matrix() -> None:
+    """Verify universal method='llr' routes cleanly to Zero-Draft, EAGLE-3, DFlash, DSpark, MTP, and Draft LLM."""
+    try:
+        from types import SimpleNamespace
+        from vllm.v1.worker.gpu.spec_decode.speculator_config import (
+            DraftModelSpeculatorConfig,
+            get_speculator_config_class,
+        )
+    except ImportError:
+        pytest.skip("vllm not installed in this Python environment")
+
+    register_vllm_speculative_methods()
+    from llr.plugins.vllm_plugin import (
+        LLRDFlashSpeculatorConfig,
+        LLRDSparkSpeculatorConfig,
+        LLRDraftModelSpeculatorConfig,
+        LLREagle3SpeculatorConfig,
+        LLRMTPSpeculatorConfig,
+        LLRSuffixSpeculatorConfig,
+        LLRUniversalSpeculatorConfig,
+    )
+
+    def _dummy_target():
+        return SimpleNamespace(enforce_eager=True, model="Qwen/Qwen3-8B", model_weights=None)
+
+    # 1. Zero-draft: model=None -> default_model()="suffix" -> LLRSuffixSpeculatorConfig
+    sp_zero = SimpleNamespace(
+        model="suffix",
+        method="suffix",
+        custom_method="llr",
+        num_speculative_tokens=8,
+        speculator_options=None,
+        suffix_decoding_max_tree_depth=24,
+        suffix_decoding_corpus_tokens=262144,
+        suffix_decoding_max_cached_requests=1000,
+        suffix_decoding_max_spec_factor=1.0,
+        suffix_decoding_min_token_prob=0.1,
+        enable_adaptive_verification=False,
+        use_local_argmax_reduction=False,
+        target_model_config=_dummy_target(),
+    )
+    LLRUniversalSpeculatorConfig.configure(sp_zero)
+    assert sp_zero.custom_method == "llr_suffix"
+    assert get_speculator_config_class(sp_zero) is LLRSuffixSpeculatorConfig
+
+    # 2. Auto-detect matrix via mocked DraftModelSpeculatorConfig.configure
+    orig_cfg = DraftModelSpeculatorConfig.configure
+    try:
+        for model_name, det_method, exp_custom, exp_cls in [
+            ("Tengyunw/qwen3_8b_eagle3", "eagle3", "llr_eagle3", LLREagle3SpeculatorConfig),
+            ("z-lab/Qwen3-8B-DFlash-b16", "dflash", "llr_dflash", LLRDFlashSpeculatorConfig),
+            ("org/Qwen3-DSpark", "dspark", "llr_dspark", LLRDSparkSpeculatorConfig),
+            ("deepseek-ai/DeepSeek-V3", "mtp", "llr_mtp", LLRMTPSpeculatorConfig),
+            ("Qwen/Qwen2.5-0.5B-Instruct", "draft_model", "llr_draft_model", LLRDraftModelSpeculatorConfig),
+        ]:
+            def _fake_configure(cls, spec, _det=det_method):
+                spec.method = _det
+                if spec.num_speculative_tokens is None:
+                    spec.num_speculative_tokens = 15
+
+            DraftModelSpeculatorConfig.configure = classmethod(_fake_configure)  # type: ignore[assignment]
+            sp = SimpleNamespace(
+                model=model_name,
+                method="suffix",
+                custom_method="llr",
+                num_speculative_tokens=None,
+                quantization=None,
+                speculator_options={"quantize_draft_fp8": False, "adaptive_verification": False},
+                enable_adaptive_verification=False,
+                use_local_argmax_reduction=False,
+                target_model_config=_dummy_target(),
+                use_multi_module_mtp=lambda: False,
+            )
+            LLRUniversalSpeculatorConfig.configure(sp)
+            assert sp.custom_method == exp_custom, f"{model_name} -> {sp.custom_method}"
+            assert get_speculator_config_class(sp) is exp_cls
+            assert sp.num_speculative_tokens is not None
+    finally:
+        DraftModelSpeculatorConfig.configure = orig_cfg  # type: ignore[assignment]
 
 
 def test_vllm_companion_plugin_backwards_compat(monkeypatch: pytest.MonkeyPatch) -> None:

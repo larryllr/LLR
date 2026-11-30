@@ -427,7 +427,7 @@ class TargetTransitionBank:
         nodes = tree.nodes
         for i, node in enumerate(nodes):
             tok = node.token_id
-            nxts = [int(x) for x in top_ids[i]]
+            nxts = [int(x) for x in top_ids[i][:k]]
             self._trans1[tok] = nxts
             p_idx = node.parent_idx
             if p_idx >= 0:

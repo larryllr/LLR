@@ -36,6 +36,7 @@ from .serving import LLRProposalBatch, LLRServingProposer, SGLangLLRAdapter, VLL
 from .server import LLRServerState, make_llr_http_server
 from .spine import CounterfactualSpine, CounterfactualSpineExtractor, CounterfactualStep
 from .suffix_bank import CorpusSuffixIndex, PromptHistorySuffixIndex, SuffixProposal, TargetTransitionBank
+from .token_recycling import TokenRecyclingAdjacencyMatrix
 from .target_opt import FusedRMSNorm, FusedSwiGLUMLP, TargetOptSummary, fused_swiglu, optimize_target_model_lossless
 from .tree import DraftNode, DraftTree, ProposalSpec
 from .tree_dp import DPTreeDecision, HardwareDPTreeOptimizer, HardwareLatencyProfile
@@ -96,6 +97,7 @@ __all__ = [
     "TargetOptSummary",
     "TargetTransitionBank",
     "ThreeWayGraftTrie",
+    "TokenRecyclingAdjacencyMatrix",
     "TreeVerifier",
     "VerifyResult",
     "fused_swiglu",

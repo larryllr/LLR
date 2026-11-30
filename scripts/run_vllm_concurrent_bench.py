@@ -884,6 +884,18 @@ def main() -> int:
             "num_speculative_tokens": 16,
             "enable_adaptive_verification": True,
         }
+        spec_map["llr_universal_k8"] = {
+            "method": "llr",
+            "model": args.eagle3_model,
+            "num_speculative_tokens": 8,
+            "speculator_options": _llr_opts(),
+        }
+        spec_map["llr_universal_noav_k8"] = {
+            "method": "llr",
+            "model": args.eagle3_model,
+            "num_speculative_tokens": 8,
+            "speculator_options": _llr_opts(adaptive_verification=False),
+        }
         spec_map["llr_eagle3"] = {
             "method": "llr_eagle3",
             "model": args.eagle3_model,

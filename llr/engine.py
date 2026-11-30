@@ -23,6 +23,7 @@ from .kv_cache import (
 from .sampling import logits_to_probs, logits_to_probs_batch, sample_from_probs, sample_token
 from .spine import CounterfactualSpine, CounterfactualSpineExtractor
 from .suffix_bank import CorpusSuffixIndex, PromptHistorySuffixIndex, TargetTransitionBank
+from .token_recycling import TokenRecyclingAdjacencyMatrix
 from .tree import DraftTree
 from .triton_tree_attn import register_llr_attention
 from .verifier import TreeVerifier, VerifyResult
@@ -922,6 +923,7 @@ class DecodeTelemetry:
             "del": 0,
             "suffix": 0,
             "bank": 0,
+            "recycle": 0,
             "draft": 0,
         }
     )
@@ -1922,6 +1924,14 @@ class LLREngine:
         if use_graft and self.config.enable_target_bank:
             target_bank = TargetTransitionBank(top_k=self.config.target_bank_top_k)
 
+        token_recycler: TokenRecyclingAdjacencyMatrix | None = None
+        if use_graft and self.config.enable_token_recycling:
+            token_recycler = TokenRecyclingAdjacencyMatrix(
+                top_k=self.config.token_recycling_top_k,
+                max_depth=self.config.token_recycling_max_depth,
+            )
+            token_recycler.update_from_logits(prompt_list[-1], first_logits)
+
         use_regraft_spines = bool(
             use_graft and (self.config.enable_sub or self.config.enable_ins or self.config.enable_del)
         )
@@ -2159,6 +2169,17 @@ class LLREngine:
                         is_greedy=sampling.is_greedy,
                     )
 
+            # Faithful Token Recycling (ACL 2025) priority-BFS tree expansion into
+            # remaining verification slots up to eff_max_tree_nodes (never handicapped
+            # by bucket_aligned_leaf_stitching when acting as primary or co-drafter).
+            if token_recycler is not None and len(tree) < eff_max_tree_nodes and max_step_depth > 0:
+                token_recycler.expand_tree(
+                    tree=tree,
+                    max_tree_nodes=eff_max_tree_nodes,
+                    max_step_depth=max_step_depth,
+                    seed_existing_nodes=True,
+                )
+
             # Pillar 2: Strictly-causal Hardware-Calibrated DP bucket & subtree optimization
             if dp_optimizer is not None and len(tree) > 1:
                 tree, _ = dp_optimizer.optimize_tree(
@@ -2183,14 +2204,19 @@ class LLREngine:
             n_tree = len(tree)
             cg_top = getattr(self.target, "last_tree_top_ids", None)
             cg_argmax = getattr(self.target, "last_tree_argmax", None)
-            if target_bank is not None:
-                k_bank = min(target_bank.top_k, int(target_logits.shape[-1]))
-                if cg_top is not None and cg_top.shape[0] >= n_tree and cg_top.shape[1] >= k_bank:
-                    precomputed_top_ids = cg_top[:n_tree, :k_bank].tolist()
-                else:
-                    precomputed_top_ids = torch.topk(
-                        target_logits[:n_tree], k=k_bank, dim=-1
-                    ).indices.tolist()
+            if target_bank is not None or token_recycler is not None:
+                k_needed = max(
+                    target_bank.top_k if target_bank is not None else 0,
+                    token_recycler.top_k if token_recycler is not None else 0,
+                )
+                k_needed = min(k_needed, int(target_logits.shape[-1]))
+                if k_needed > 0:
+                    if cg_top is not None and cg_top.shape[0] >= n_tree and cg_top.shape[1] >= k_needed:
+                        precomputed_top_ids = cg_top[:n_tree, :k_needed].tolist()
+                    else:
+                        precomputed_top_ids = torch.topk(
+                            target_logits[:n_tree], k=k_needed, dim=-1
+                        ).indices.tolist()
             if sampling.is_greedy:
                 # Always match StandardARDecoder's exact torch.argmax tie-breaking rule
                 # (smallest token index on equal logits) rather than unstable topk[:, 0].
@@ -2218,6 +2244,15 @@ class LLREngine:
                     target_logits,
                     prev_committed_token=prev_c,
                     prev_prev_committed_token=prev_prev_c,
+                    precomputed_top_ids=precomputed_top_ids,
+                )
+
+            # Update Token Recycling |V| x k adjacency matrix from all verified + rejected tree nodes
+            if token_recycler is not None:
+                token_recycler.update_from_tree(
+                    tree,
+                    target_logits,
+                    committed_node_indices=res.committed_node_indices,
                     precomputed_top_ids=precomputed_top_ids,
                 )
 

@@ -18,7 +18,8 @@ _ROOT_LINEAGE_PRIORITY: dict[Lineage, int] = {
     "ins": 2,
     "sub": 3,
     "del": 4,
-    "draft": 5,
+    "recycle": 5,
+    "draft": 6,
 }
 _CHILD_LINEAGE_PRIORITY: dict[Lineage, int] = {
     "suffix": 0,
@@ -26,7 +27,8 @@ _CHILD_LINEAGE_PRIORITY: dict[Lineage, int] = {
     "sub": 2,
     "del": 3,
     "ins": 4,
-    "draft": 5,
+    "recycle": 5,
+    "draft": 6,
 }
 
 

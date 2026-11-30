@@ -101,6 +101,11 @@ class LLRConfig:
     target_bank_max_depth: int = 4
     target_bank_max_branches: int = 1
 
+    # Faithful Token Recycling baseline (Luo et al., ACL 2025: |V| x k adjacency matrix + BFS tree)
+    enable_token_recycling: bool = False
+    token_recycling_top_k: int = 8
+    token_recycling_max_depth: int = 10
+
     # Bucket-aligned spare-slot leaf stitching: only fill spare slots up to the smallest Target
     # CUDA-Graph bucket >= len(tree), avoiding unnecessary bucket upgrades (+8-14 ms/pass savings!)
     bucket_aligned_leaf_stitching: bool = True

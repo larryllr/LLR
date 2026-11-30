@@ -284,6 +284,44 @@ def _spec_config_for_mode(mode: str, eagle3_model: str) -> tuple[dict[str, Any],
             },
             {"VLLM_LLR_QUANTIZE_DRAFT_FP8": "1", "VLLM_LLR_TENANT_ISOLATION": "1"},
         )
+    if mode == "llr_universal_e3_k8":
+        return (
+            {
+                "method": "llr",
+                "model": eagle3_model,
+                "num_speculative_tokens": 8,
+                "speculator_options": {"tenant_isolation": True},
+            },
+            {"VLLM_LLR_TENANT_ISOLATION": "1"},
+        )
+    if mode == "llr_universal_zero_k8":
+        return (
+            {
+                "method": "llr",
+                "num_speculative_tokens": 8,
+                "speculator_options": {"tenant_isolation": True},
+            },
+            {"VLLM_LLR_TENANT_ISOLATION": "1"},
+        )
+    if mode == "llr_universal_zero_shared_k8":
+        return (
+            {
+                "method": "llr",
+                "num_speculative_tokens": 8,
+                "speculator_options": {"tenant_isolation": False},
+            },
+            {"VLLM_LLR_TENANT_ISOLATION": "0"},
+        )
+    if mode == "eagle3_k8_av":
+        return (
+            {
+                "method": "eagle3",
+                "model": eagle3_model,
+                "num_speculative_tokens": 8,
+                "enable_adaptive_verification": True,
+            },
+            {},
+        )
     raise ValueError(f"Unknown online mode: {mode}")
 
 
