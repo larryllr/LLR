@@ -25,7 +25,6 @@ import sys
 import time
 from typing import Any
 
-import httpx
 import numpy as np
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -101,6 +100,8 @@ def _block_bootstrap_ci_mean_ratio(
 
 
 async def _wait_server_ready(base_url: str, timeout_s: float = 300.0) -> None:
+    import httpx
+
     t0 = time.perf_counter()
     async with httpx.AsyncClient(timeout=10.0) as client:
         while time.perf_counter() - t0 < timeout_s:
@@ -115,7 +116,7 @@ async def _wait_server_ready(base_url: str, timeout_s: float = 300.0) -> None:
 
 
 async def _send_one_streaming_request(
-    client: httpx.AsyncClient,
+    client: Any,
     base_url: str,
     model: str,
     req_idx: int,
@@ -206,6 +207,8 @@ async def _run_poisson_wave(
     inter_arrivals = rng.exponential(1.0 / rate_rps, size=len(items))
     in_flight = [0]
     peak_in_flight = [0]
+
+    import httpx
 
     limits = httpx.Limits(max_connections=128, max_keepalive_connections=64)
     async with httpx.AsyncClient(timeout=180.0, limits=limits) as client:

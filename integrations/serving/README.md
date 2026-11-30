@@ -147,12 +147,12 @@ All offline cold-corpus benchmarks use 32 balanced prompts across 4 domains (Cod
 | `2.0 req/s` | **`llr_shared_k8`** | 20 | `245.8` | **`239 / 319 ms`** | `40.0 ms` | `6.61 / 10.71 s` | `1.116×` `[1.037, 1.185]` (blk `[0.980, 1.207]`) |
 | `2.0 req/s` | `llr_isolated_k8` (req-sc.) | 27 | `217.1` | `303 / 392 ms` | `80.1 ms` | `13.08 / 15.40 s` | `0.545×` `[0.457, 0.636]` (sharing-off cost) |
 | `2.0 req/s` | `eagle3_k8` / `eagle3_k5` | 14 / 13 | `242.4 / 245.0` | `282 / 244 ms` | `35.6 / 32.2 ms` | `5.96 / 5.36 s` | neural baselines |
-| `2.0 req/s` | **`llr_eagle3_v3_k8` (req-sc.)** | **13** | `248.1` | **`233 / 300 ms`** | **`31.1 ms`** | **`5.17 / 6.31 s`** | **`1.136×`** (blk `[1.114, 1.160]`) vs `e3_8`; **`1.045×`** (blk `[1.025, 1.066]`) vs `e3_5` |
+| `2.0 req/s` | **`llr_eagle3_v3_k8` (req-sc.)** | **13** | `248.1` | **`233 / 300 ms`** | **`31.1 ms`** | **`5.17 / 6.31 s`** | **`1.136×`** (blk `[1.114, 1.160]`) vs `e3_8`; **`1.044×`** (blk `[1.025, 1.066]`) vs `e3_5` |
 | `4.0 req/s` | `suffix_k8` (shared) | 52 | `320.7` | `1369 / 6539 ms` | `68.5 ms` | `14.03 / 19.03 s` | baseline (no-draft) |
 | `4.0 req/s` | **`llr_shared_k8`** | 46 | **`359.6`** (`+12.1%`) | **`497 / 4329 ms`** (`-63.7%`) | **`62.2 ms`** | **`11.87 / 16.45 s`** | **`1.186×`** `[1.151, 1.225]` (blk `[1.159, 1.222]`) |
 | `4.0 req/s` | `llr_isolated_k8` (req-sc.) | 54 | `243.9` | `1875 / 9660 ms` | `101.5 ms` | `21.55 / 25.40 s` | `0.671×` `[0.610, 0.738]` (sharing-off cost) |
 | `4.0 req/s` | `eagle3_k8` / `eagle3_k5` | 37 / 30 | `374.9 / 420.9` | `457 / 311 ms` | `56.0 / 43.5 ms` | `9.64 / 7.21 s` | neural baselines |
-| `4.0 req/s` | **`llr_eagle3_v3_k8` (req-sc.)** | 34 | **`398.5`** (`+6.3%`) | **`370 / 495 ms`** (`-73.9%` P95) | `50.6 ms` | `8.44 / 10.58 s` | **`1.127×`** (blk `[1.097, 1.161]`) vs `e3_8`; `0.847×` vs `e3_5` |
+| `4.0 req/s` | **`llr_eagle3_v3_k8` (req-sc.)** | 34 | **`398.5`** (`+6.3%`) | **`370 / 495 ms`** (`-73.9%` P95) | `50.6 ms` | `8.44 / 10.58 s` | **`1.127×`** (blk `[1.096, 1.161]`) vs `e3_8`; `0.847×` vs `e3_5` |
 
 ### 5. Held-Out Third-Party `starlette 1.10.0` Attribution & AST Structural Check (`outputs_l4_paper/l4_vllm_heldout_starlette.json`, `l4_sglang_heldout_starlette.json`)
 

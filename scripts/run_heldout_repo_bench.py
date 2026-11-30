@@ -202,17 +202,52 @@ def _rename_name_nodes(stmts: list[ast.stmt], old_name: str, new_name: str) -> l
     return [ast.dump(s) for s in transformed]
 
 
+def _normalize_kwonly_pairs(args: ast.arguments, expected_type: str | None = None, added_kw: str | None = None) -> list[tuple[str, str, str]]:
+    """Return canonical sorted (arg_name, arg_dump, default_dump) tuples for kwonlyargs."""
+    import copy
+
+    out: list[tuple[str, str, str]] = []
+    for idx, kw in enumerate(args.kwonlyargs):
+        kw_copy = copy.deepcopy(kw)
+        if (
+            added_kw is not None
+            and expected_type is not None
+            and kw_copy.arg == added_kw
+            and isinstance(kw_copy.annotation, ast.Constant)
+            and kw_copy.annotation.value == expected_type
+        ):
+            kw_copy.annotation = ast.Name(id=expected_type, ctx=ast.Load())
+        default_node = args.kw_defaults[idx] if idx < len(args.kw_defaults) else None
+        out.append((kw_copy.arg, ast.dump(kw_copy), ast.dump(default_node) if default_node is not None else "NONE"))
+    out.sort(key=lambda t: t[0])
+    return out
+
+
+def _non_kwonly_sig_dump(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, list[str], list[str], str, str, list[str], str]:
+    a = fn.args
+    return (
+        type(fn).__name__,
+        [ast.dump(x) for x in a.posonlyargs],
+        [ast.dump(x) for x in a.args],
+        ast.dump(a.vararg) if a.vararg is not None else "NONE",
+        ast.dump(a.kwarg) if a.kwarg is not None else "NONE",
+        [ast.dump(x) for x in a.defaults],
+        ast.dump(fn.returns) if fn.returns is not None else "NONE",
+    )
+
+
 def verify_patch_completion(text: str, task: dict[str, Any]) -> dict[str, bool]:
     """Automated AST structural check for held-out repository edit completions.
 
-    Enforces exact task metadata contracts:
-      - `rename_param`: `new_name` replaces `old_name` in signature, `old_name` has zero
-        remaining Name references in the body, `new_name` is referenced >= 2 times, and
-        the function body AST matches the original body with `old_name -> new_name`.
-      - `add_kwarg`: `added_kw` appears in `kwonlyargs` with type annotation `bool`
-        and literal default `False` (`task["added_kw_default"]`), existing parameters are
-        preserved, and the function body AST matches the original body identically.
+    Enforces exact task metadata contracts against the original function AST:
+      - `rename_param`: applies ONLY `old_name -> new_name` to the original function's
+        signature and body and checks exact full-signature and body AST equivalence.
+      - `add_kwarg`: appends ONLY `added_kw: bool = False` (`task["added_kw_default"]`)
+        to the original function's `kwonlyargs` and checks exact full-signature (no
+        extra/dropped parameters) and body AST equivalence.
     """
+    import copy
+
     code = extract_code_block(text)
     if not code:
         return {"syntax_valid": False, "func_found": False, "patch_pass": False}
@@ -261,12 +296,25 @@ def verify_patch_completion(text: str, task: dict[str, Any]) -> dict[str, bool]:
         sig_ok = (new_n in all_arg_names) and (old_n not in all_arg_names)
         refs_ok = (old_n not in body_names) and (body_names.count(new_n) >= 2)
         if orig_fn is not None:
+            exp_fn = copy.deepcopy(orig_fn)
+            for a in exp_fn.args.posonlyargs + exp_fn.args.args + exp_fn.args.kwonlyargs:
+                if a.arg == old_n:
+                    a.arg = new_n
+            if exp_fn.args.vararg is not None and exp_fn.args.vararg.arg == old_n:
+                exp_fn.args.vararg.arg = new_n
+            if exp_fn.args.kwarg is not None and exp_fn.args.kwarg.arg == old_n:
+                exp_fn.args.kwarg.arg = new_n
+            full_sig_match = (
+                _non_kwonly_sig_dump(target_fn) == _non_kwonly_sig_dump(exp_fn)
+                and _normalize_kwonly_pairs(target_fn.args) == _normalize_kwonly_pairs(exp_fn.args)
+            )
             expected_body = _rename_name_nodes(orig_fn.body, old_n, new_n)
             actual_body = [ast.dump(s) for s in target_fn.body]
             body_match = actual_body == expected_body
         else:
+            full_sig_match = True
             body_match = True
-        passed = sig_ok and refs_ok and body_match
+        passed = sig_ok and refs_ok and full_sig_match and body_match
         return {"syntax_valid": True, "func_found": True, "patch_pass": bool(passed)}
 
     if task["task_kind"] == "add_kwarg":
@@ -295,15 +343,21 @@ def verify_patch_completion(text: str, task: dict[str, Any]) -> dict[str, bool]:
             or (isinstance(ann, ast.Constant) and ann.value == expected_type)
         )
         if orig_fn is not None:
-            orig_pos = [a.arg for a in orig_fn.args.posonlyargs] + [a.arg for a in orig_fn.args.args]
-            tgt_pos = [a.arg for a in target_fn.args.posonlyargs] + [a.arg for a in target_fn.args.args]
-            orig_kw = [a.arg for a in orig_fn.args.kwonlyargs]
-            sig_preserved = (tgt_pos == orig_pos) and all(k in kw_names for k in orig_kw)
+            exp_fn = copy.deepcopy(orig_fn)
+            exp_fn.args.kwonlyargs.append(
+                ast.arg(arg=add_kw, annotation=ast.Name(id=expected_type, ctx=ast.Load()))
+            )
+            exp_fn.args.kw_defaults.append(ast.Constant(value=expected_default))
+            full_sig_match = (
+                _non_kwonly_sig_dump(target_fn) == _non_kwonly_sig_dump(exp_fn)
+                and _normalize_kwonly_pairs(target_fn.args, expected_type, add_kw)
+                == _normalize_kwonly_pairs(exp_fn.args, expected_type, add_kw)
+            )
             body_match = [ast.dump(s) for s in target_fn.body] == [ast.dump(s) for s in orig_fn.body]
         else:
-            sig_preserved = True
+            full_sig_match = True
             body_match = True
-        passed = default_ok and type_ok and sig_preserved and body_match
+        passed = default_ok and type_ok and full_sig_match and body_match
         return {"syntax_valid": True, "func_found": True, "patch_pass": bool(passed)}
 
     return {"syntax_valid": True, "func_found": True, "patch_pass": False}

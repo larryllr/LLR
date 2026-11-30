@@ -133,6 +133,18 @@ def test_ast_repo_prompt_builders_and_executable_patch_verifier() -> None:
     chk_stale = rh.verify_patch_completion(f"```python\n{ast.unparse(t0_tree)}\n```", t0)
     assert chk_stale["syntax_valid"] and chk_stale["func_found"] and not chk_stale["patch_pass"]
 
+    # Adversarial rename: compliant rename + unrequested extra required positional arg -> must FAIL
+    t0_extra = ast.parse(t0["orig_code"])
+    for a in t0_extra.body[0].args.posonlyargs + t0_extra.body[0].args.args + t0_extra.body[0].args.kwonlyargs:
+        if a.arg == t0["old_name"]:
+            a.arg = t0["new_name"]
+    for nd in ast.walk(t0_extra.body[0]):
+        if isinstance(nd, ast.Name) and nd.id == t0["old_name"]:
+            nd.id = t0["new_name"]
+    t0_extra.body[0].args.args.insert(0, ast.arg(arg="unrequested_req_arg"))
+    chk_extra_pos = rh.verify_patch_completion(f"```python\n{ast.unparse(t0_extra)}\n```", t0)
+    assert chk_extra_pos["syntax_valid"] and chk_extra_pos["func_found"] and not chk_extra_pos["patch_pass"]
+
     # 2. Verify ALL 8 compliant add_kwarg (`*, <kw>: bool = False`, unchanged body) patches pass
     for t in addkw_tasks:
         orig_tree = ast.parse(t["orig_code"])
@@ -144,13 +156,21 @@ def test_ast_repo_prompt_builders_and_executable_patch_verifier() -> None:
         chk_ok = rh.verify_patch_completion(f"```python\n{ok_code}\n```", t)
         assert chk_ok["syntax_valid"] and chk_ok["func_found"] and chk_ok["patch_pass"], t["id"]
 
-    # Adversarial add_kwarg: wrong default (`= None`), missing bool type, positional arg, or stubbed body -> ALL FAIL
+    # Adversarial add_kwarg: wrong default (`= None`), extra unrequested kwonly arg, positional arg/stub -> ALL FAIL
     t1 = addkw_tasks[0]
     t1_none = ast.parse(t1["orig_code"])
     t1_none.body[0].args.kwonlyargs.append(ast.arg(arg=t1["added_kw"], annotation=ast.Name(id="bool", ctx=ast.Load())))
     t1_none.body[0].args.kw_defaults.append(ast.Constant(value=None))
     chk_none = rh.verify_patch_completion(f"```python\n{ast.unparse(t1_none)}\n```", t1)
     assert chk_none["syntax_valid"] and chk_none["func_found"] and not chk_none["patch_pass"]
+
+    t1_extra_kw = ast.parse(t1["orig_code"])
+    t1_extra_kw.body[0].args.kwonlyargs.append(ast.arg(arg=t1["added_kw"], annotation=ast.Name(id="bool", ctx=ast.Load())))
+    t1_extra_kw.body[0].args.kw_defaults.append(ast.Constant(value=False))
+    t1_extra_kw.body[0].args.kwonlyargs.append(ast.arg(arg="unrequested_kw"))
+    t1_extra_kw.body[0].args.kw_defaults.append(None)
+    chk_extra_kw = rh.verify_patch_completion(f"```python\n{ast.unparse(t1_extra_kw)}\n```", t1)
+    assert chk_extra_kw["syntax_valid"] and chk_extra_kw["func_found"] and not chk_extra_kw["patch_pass"]
 
     stub_bad = (
         f"```python\ndef {t1['func_name']}({t1['added_kw']}):\n"
@@ -160,11 +180,12 @@ def test_ast_repo_prompt_builders_and_executable_patch_verifier() -> None:
     chk_bad = rh.verify_patch_completion(stub_bad, t1)
     assert chk_bad["syntax_valid"] and chk_bad["func_found"] and not chk_bad["patch_pass"]
 
-    # 3. Verify reproducible 4-request block bootstrap on archived online Poisson JSON
+    # 3. Verify reproducible 4-request block bootstrap on archived online Poisson JSON (no httpx import needed)
     poisson_json = repo_root / "outputs_l4_paper" / "l4_vllm_online_poisson.json"
     if poisson_json.exists():
         import run_vllm_online_poisson_bench as rp
 
+        assert "httpx" not in sys.modules or not hasattr(rp, "httpx")
         po = json.loads(poisson_json.read_text(encoding="utf-8-sig"))
         b2 = [r["e2e_ms"] for r in po["results"]["suffix_k8"]["2.0"]["requests"]]
         c2 = [r["e2e_ms"] for r in po["results"]["llr_shared_k8"]["2.0"]["requests"]]
