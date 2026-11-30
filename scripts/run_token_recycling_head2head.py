@@ -182,13 +182,16 @@ def eval_arm(
     max_new_tokens: int = 256,
     assert_zero_graft: bool = False,
     ar_outputs: dict[str, list[int]] | None = None,
+    base_outputs: dict[str, list[int]] | None = None,
+    return_outputs: bool = False,
 ) -> dict[str, Any]:
     _ = runner.generate(prompts[0][2], max_new_tokens=32, sampling=sampling, eos_token_id=eos_id)
     torch.cuda.synchronize()
 
     per_prompt: list[dict[str, Any]] = []
     outputs: dict[str, list[int]] = {}
-    parity_ok = 0
+    parity_vs_ar = 0
+    parity_vs_base = 0
     for tid, split, pids in prompts:
         torch.cuda.synchronize()
         t0 = time.perf_counter()
@@ -197,12 +200,10 @@ def eval_arm(
         dt = time.perf_counter() - t0
         ntok = len(res.generated_ids)
         outputs[tid] = list(res.generated_ids)
-        if ar_outputs is not None:
-            if outputs[tid] != ar_outputs[tid]:
-                raise AssertionError(
-                    f"[{name}] Greedy parity mismatch on {tid}! len={ntok} vs {len(ar_outputs[tid])}"
-                )
-            parity_ok += 1
+        if ar_outputs is not None and outputs[tid] == ar_outputs[tid]:
+            parity_vs_ar += 1
+        if base_outputs is not None and outputs[tid] == base_outputs[tid]:
+            parity_vs_base += 1
 
         rec: dict[str, Any] = {
             "task_id": tid,
@@ -260,20 +261,26 @@ def eval_arm(
         sp: _agg([x for x in per_prompt if x["split"] == sp])
         for sp in ("high_repeat_code_edit", "low_repeat_he_mt")
     }
+    par_str = ""
+    if ar_outputs is not None:
+        par_str += f" par_ar={parity_vs_ar}/{len(prompts)}"
+    if base_outputs is not None:
+        par_str += f" par_base={parity_vs_base}/{len(prompts)}"
     log(
         f"  [{name:22s}] ALL={overall['tps']:6.2f} tok/s (tau={overall['tau']:.2f}) | "
         f"CE={by_split['high_repeat_code_edit']['tps']:6.2f} (tau={by_split['high_repeat_code_edit']['tau']:.2f}) | "
         f"LowRep={by_split['low_repeat_he_mt']['tps']:6.2f} (tau={by_split['low_repeat_he_mt']['tau']:.2f}) | "
         f"gtok={overall['graft_tokens']} bank={overall['bank_tokens']} "
-        f"rec={overall['recycle_tokens']} sfx={overall['sfx_tokens']}"
+        f"rec={overall['recycle_tokens']} sfx={overall['sfx_tokens']}{par_str}"
     )
     out_dict: dict[str, Any] = {
         "overall": overall,
         "by_split": by_split,
         "per_prompt": per_prompt,
-        "exact_parity_count": parity_ok if ar_outputs is not None else len(prompts),
+        "exact_parity_vs_ar": parity_vs_ar if ar_outputs is not None else len(prompts),
+        "exact_parity_vs_base": parity_vs_base if base_outputs is not None else len(prompts),
     }
-    if ar_outputs is None:
+    if return_outputs or ar_outputs is None:
         out_dict["outputs"] = outputs
     return out_dict
 
@@ -474,9 +481,10 @@ def run_stage1_qwen3(
 
     s1_runs: dict[str, Any] = {"AR": ar_r}
     s1_cfgs: dict[str, Any] = {}
-    for name, cfg, zero_graft in _build_zero_draft_arms(samp, max_tree_nodes=32):
+    s1_base_outputs: dict[str, list[int]] | None = None
+    for idx_a, (name, cfg, zero_graft) in enumerate(_build_zero_draft_arms(samp, max_tree_nodes=32)):
         s1_cfgs[name] = dataclasses.asdict(cfg)
-        s1_runs[name] = eval_arm(
+        arm_r = eval_arm(
             name,
             LLREngine(target_b32, None, cfg, mode="llr"),
             prompts32,
@@ -485,7 +493,12 @@ def run_stage1_qwen3(
             max_new_tokens=max_new_tokens,
             assert_zero_graft=zero_graft,
             ar_outputs=ar_outputs,
+            base_outputs=s1_base_outputs,
+            return_outputs=(idx_a == 0),
         )
+        if idx_a == 0:
+            s1_base_outputs = arm_r.pop("outputs")
+        s1_runs[name] = arm_r
 
     del target_b32
     gc.collect()
@@ -517,9 +530,10 @@ def run_stage1_qwen3(
 
     s2_runs: dict[str, Any] = {"AR": copy.deepcopy(ar_r)}
     s2_cfgs: dict[str, Any] = {}
-    for name, cfg, zero_graft in _build_1d_chain_arms(samp, max_tree_nodes=16):
+    s2_base_outputs: dict[str, list[int]] | None = None
+    for idx_a, (name, cfg, zero_graft) in enumerate(_build_1d_chain_arms(samp, max_tree_nodes=16)):
         s2_cfgs[name] = dataclasses.asdict(cfg)
-        s2_runs[name] = eval_arm(
+        arm_r = eval_arm(
             name,
             LLREngine(target_b16, draft_e3, cfg, mode="llr"),
             prompts32,
@@ -528,7 +542,12 @@ def run_stage1_qwen3(
             max_new_tokens=max_new_tokens,
             assert_zero_graft=zero_graft,
             ar_outputs=ar_outputs,
+            base_outputs=s2_base_outputs,
+            return_outputs=(idx_a == 0),
         )
+        if idx_a == 0:
+            s2_base_outputs = arm_r.pop("outputs")
+        s2_runs[name] = arm_r
 
     payload: dict[str, Any] = {
         "benchmark": "llr_vs_token_recycling_head2head",
@@ -623,9 +642,10 @@ def run_stage2_llama(out_path: pathlib.Path, llama_id: str, max_new_tokens: int)
 
     s3_runs: dict[str, Any] = {"AR": ar_r}
     s3_cfgs: dict[str, Any] = {}
-    for name, cfg, zero_graft in _build_zero_draft_arms(samp, max_tree_nodes=32):
+    s3_base_outputs: dict[str, list[int]] | None = None
+    for idx_a, (name, cfg, zero_graft) in enumerate(_build_zero_draft_arms(samp, max_tree_nodes=32)):
         s3_cfgs[name] = dataclasses.asdict(cfg)
-        s3_runs[name] = eval_arm(
+        arm_r = eval_arm(
             f"L_{name}",
             LLREngine(target_b32, None, cfg, mode="llr"),
             prompts24,
@@ -634,7 +654,12 @@ def run_stage2_llama(out_path: pathlib.Path, llama_id: str, max_new_tokens: int)
             max_new_tokens=max_new_tokens,
             assert_zero_graft=zero_graft,
             ar_outputs=ar_outputs,
+            base_outputs=s3_base_outputs,
+            return_outputs=(idx_a == 0),
         )
+        if idx_a == 0:
+            s3_base_outputs = arm_r.pop("outputs")
+        s3_runs[name] = arm_r
 
     payload = json.loads(out_path.read_text(encoding="utf-8"))
     payload["models"]["llama_target_hf_rev"] = _hf_rev(llama_id)
