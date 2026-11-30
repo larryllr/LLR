@@ -252,10 +252,10 @@ def test_sglang_2d_graft_alongside_eagle3_preserves_core_and_adds_suffix() -> No
     hook = install_sglang_llr_hook(worker, max_fastpath_depth=16)
     assert hook.controller is not None
 
-    # Prompt contains [500, 501, 502, 503, 504, 505] -> 2-token suffix match on [500, 501]
-    # (too short for Fast-Path min_match=4, so EAGLE-3 runs AND LLR grafts the suffix alongside!)
-    prompt = [500, 501, 502, 503, 504, 505, 600, 601, 500]
-    req = _MockReq("req-graft", prompt, [501])
+    # Prompt contains [500, 501, 502, 503, 504, 505, 506] -> 3-token suffix match on [500, 501, 502]
+    # predicting 4 tokens [503..506] (below Fast-Path min_match=4, above high-signal graft min_match=3, cont>=4!)
+    prompt = [500, 501, 502, 503, 504, 505, 506, 600, 601, 500, 501]
+    req = _MockReq("req-graft", prompt, [502])
     worker.forward_target_extend(SimpleNamespace(reqs=[req]))
 
     dec_batch = SimpleNamespace(
@@ -263,18 +263,41 @@ def test_sglang_2d_graft_alongside_eagle3_preserves_core_and_adds_suffix() -> No
         forward_mode=_MockForwardMode(idle=False),
         sampling_info=SimpleNamespace(is_all_greedy=True, penalizer_orchestrator=None),
         has_grammar=False,
-        spec_info=SimpleNamespace(verified_id=torch.tensor([501], dtype=torch.long)),
+        spec_info=SimpleNamespace(verified_id=torch.tensor([502], dtype=torch.long)),
         seq_lens=torch.tensor([len(prompt)], dtype=torch.int32),
         seq_lens_cpu=torch.tensor([len(prompt)], dtype=torch.int32),
     )
 
     verify_in = worker.draft(dec_batch)
-    # EAGLE-3 DID run (not Fast-Path), AND LLR grafted [502, 503, 504, 505] alongside EAGLE's [901..904]!
+    # EAGLE-3 DID run (not Fast-Path), AND LLR grafted [503..506] alongside EAGLE's [901..904]!
     assert worker.orig_draft_calls == 1
     assert hook.controller.stats["grafted_steps"] == 1
     toks = set(int(x) for x in verify_in.draft_token.tolist())
     assert 901 in toks and 902 in toks  # EAGLE-3 core preserved!
-    assert 502 in toks and 503 in toks and 504 in toks  # LLR suffix grafted alongside!
+    assert 503 in toks and 504 in toks and 505 in toks  # LLR suffix grafted alongside!
+
+    # Now verify Zero-Sync Passthrough on a pure-novel prompt (only 2-token noise -> 0 grafts, 1 passthrough)
+    p_novel = [700, 701, 702, 703, 704, 705, 700]
+    req_nov = _MockReq("req-novel", p_novel, [701])
+    worker.forward_target_extend(SimpleNamespace(reqs=[req_nov]))
+    nov_batch = SimpleNamespace(
+        reqs=[req_nov],
+        forward_mode=_MockForwardMode(idle=False),
+        sampling_info=SimpleNamespace(is_all_greedy=True, penalizer_orchestrator=None),
+        has_grammar=False,
+        spec_info=SimpleNamespace(verified_id=torch.tensor([701], dtype=torch.long)),
+        seq_lens=torch.tensor([len(p_novel)], dtype=torch.int32),
+        seq_lens_cpu=torch.tensor([len(p_novel)], dtype=torch.int32),
+    )
+    vi_nov = worker.draft(nov_batch)
+    assert hook.controller.stats["passthrough_steps"] == 1
+    assert hook.controller.stats["grafted_steps"] == 1  # unchanged!
+    assert hook.controller._pending_trees == {}  # zero Python DraftTree built!
+    # Verify still updates Tier-1 suffix history on lightweight passthrough
+    vi_nov.verify = worker._spec_verify
+    worker.verify(nov_batch, vi_nov)
+    ctx_nov = hook.controller.proposer._requests["req-novel"]
+    assert 701 in ctx_nov.committed_tokens
     hook.uninstall()
 
 

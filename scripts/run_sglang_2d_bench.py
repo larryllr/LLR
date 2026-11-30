@@ -119,9 +119,11 @@ def _run_single_mode_worker(args: argparse.Namespace) -> int:
 
     sp = {"temperature": args.temperature, "max_new_tokens": args.max_tokens}
     warmup_sp = {"temperature": args.temperature, "max_new_tokens": 32}
-    # 2-round warmup for CUDA graphs & JIT kernels
-    for _ in range(2):
-        engine.generate(formatted_prompts[:4], warmup_sp)
+    # Warm up ALL evaluated batch sizes (e.g. B=1,4,8) identically across every mode
+    # so Triton/CUDA kernels and dynamic shapes are compiled before timed waves start.
+    for b_warm in sorted(set(batch_sizes), reverse=True):
+        engine.generate(formatted_prompts[: min(b_warm, len(formatted_prompts))], warmup_sp)
+    engine.generate(formatted_prompts[: min(4, len(formatted_prompts))], warmup_sp)
 
     from transformers import AutoTokenizer
 

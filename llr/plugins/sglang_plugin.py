@@ -342,7 +342,7 @@ class SGLang2DTreeLLRController:
         enable_fast_path_skip: bool = True,
         enable_graft: bool = True,
         max_fastpath_depth: int = 24,
-        graft_reserve_ratio: float = 0.25,
+        graft_reserve_ratio: float = 0.20,
         tenant_isolation: bool = False,
     ) -> None:
         self.worker = worker
@@ -370,7 +370,7 @@ class SGLang2DTreeLLRController:
             self.base_spec_steps,
             min(int(max_fastpath_depth), max(1, self.draft_token_num - 1)),
         )
-        self.graft_reserve = max(4, min(16, int(round(self.draft_token_num * graft_reserve_ratio))))
+        self.graft_reserve = max(4, min(8, int(round(self.draft_token_num * graft_reserve_ratio))))
         self.tenant_isolation = bool(tenant_isolation)
 
         if config is None:
@@ -390,6 +390,7 @@ class SGLang2DTreeLLRController:
         self._registered_rids: set[str] = set()
         self._pending_trees: dict[str, DraftTree] = {}
         self._pending_rids: list[str] = []
+        self._pending_root_toks: list[int] = []
         self._pending_verify_passthrough: bool = False
         self._last_verify_spec_steps: int = self.base_spec_steps
 
@@ -430,6 +431,7 @@ class SGLang2DTreeLLRController:
         self._registered_rids.clear()
         self._pending_trees.clear()
         self._pending_rids.clear()
+        self._pending_root_toks.clear()
         for k in self.stats:
             if k != "is_v2_worker":
                 self.stats[k] = 0
@@ -502,20 +504,24 @@ class SGLang2DTreeLLRController:
         ctx = self.proposer._requests.get(rid)
         if ctx is None:
             return False
-        if ctx.pending_spine is not None and ctx.pending_spine.total_len >= 2:
+        if (
+            ctx.pending_spine is not None
+            and ctx.pending_spine.total_len >= 3
+            and ctx.pending_spine.matched_len >= 2
+        ):
             return True
         props = ctx.suffix_idx.query(
             int(root_tok),
-            min_match_len=2,
+            min_match_len=3,
             max_continuation=self.max_fastpath_depth,
             max_branches=2,
         )
-        if props and len(props[0].tokens) >= 2:
+        if props and len(props[0].tokens) >= 4:
             return True
         prev1 = ctx.committed_tokens[-1] if ctx.committed_tokens else None
         prev2 = ctx.committed_tokens[-2] if len(ctx.committed_tokens) >= 2 else None
-        bchains = ctx.target_bank.roll_chains(prev2, prev1, int(root_tok), max_depth=4, max_branches=1)
-        return bool(bchains and len(bchains[0]) >= 2)
+        bchains = ctx.target_bank.roll_chains(prev2, prev1, int(root_tok), max_depth=6, max_branches=1)
+        return bool(bchains and len(bchains[0]) >= 4)
 
     def _build_fastpath_tree(self, rid: str, root_tok: int) -> DraftTree:
         batch_prop = self.proposer.propose(
@@ -646,6 +652,7 @@ class SGLang2DTreeLLRController:
         self.stats["draft_steps"] += 1
         self._pending_trees.clear()
         self._pending_rids.clear()
+        self._pending_root_toks.clear()
         self._pending_verify_passthrough = False
         self._last_verify_spec_steps = self.base_spec_steps
 
@@ -737,6 +744,7 @@ class SGLang2DTreeLLRController:
             )
 
             self._pending_rids = rids
+            self._pending_root_toks = root_toks
             self._pending_trees = {rid: tr for rid, tr in zip(rids, trees)}
             self._last_verify_spec_steps = eff_spec_steps
             self.stats["fast_path_full_skips"] += 1
@@ -744,11 +752,27 @@ class SGLang2DTreeLLRController:
             return verify_input
 
         # ------------------------------------------------------------------
-        # PHASE 2: Run Native CUDA-Graphed SGLang EAGLE-3, then 2D Graft!
+        # PHASE 2: Run Native CUDA-Graphed SGLang EAGLE-3, then Zero-Sync
+        # Fast-Reject OR Selective High-Signal 2D Grafting!
         # ------------------------------------------------------------------
         verify_input = orig_draft(batch, *args, **kwargs)
         if verify_input is None or not hasattr(verify_input, "draft_token"):
             self._pending_verify_passthrough = True
+            return verify_input
+
+        # CPU-only pre-check BEFORE touching any GPU verify_input tensor:
+        # avoids D2H synchronization & Python tree conversion on novel steps!
+        need_graft = [
+            (not bypass_flags[i])
+            and self.enable_graft
+            and self._has_high_signal_graft_candidate(rids[i], root_toks[i])
+            for i in range(bs)
+        ]
+        if not any(bypass_flags) and not any(need_graft):
+            self._pending_rids = rids
+            self._pending_root_toks = root_toks
+            self._pending_trees = {}
+            self.stats["passthrough_steps"] += 1
             return verify_input
 
         nt_t, ns_t, _ = _get_tree_links(verify_input)
@@ -765,7 +789,7 @@ class SGLang2DTreeLLRController:
                 trees.append(self._build_fastpath_tree(rid, rtok))
                 any_modified = True
                 fp_cnt += 1
-            elif self.enable_graft:
+            elif need_graft[i]:
                 tr, mod = self._graft_onto_eagle_tree(rid, rtok, cand_cpu[i], nt_cpu[i], ns_cpu[i])
                 trees.append(tr)
                 if mod:
@@ -775,6 +799,7 @@ class SGLang2DTreeLLRController:
                 trees.append(sglang_arrays_to_draft_tree(cand_cpu[i], nt_cpu[i], ns_cpu[i], max_nodes=D))
 
         self._pending_rids = rids
+        self._pending_root_toks = root_toks
         self._pending_trees = {rid: tr for rid, tr in zip(rids, trees)}
 
         if not any_modified:
@@ -896,11 +921,44 @@ class SGLang2DTreeLLRController:
         **kwargs: Any,
     ) -> Any:
         """Harvest all verified & rejected target argmax logits on ``EAGLEWorkerV2.verify``."""
-        if self._pending_verify_passthrough or not self._pending_trees:
+        if self._pending_verify_passthrough or not self._pending_rids:
             return orig_verify(batch, *args, **kwargs)
 
         D = self.draft_token_num
         bs = len(self._pending_rids)
+
+        # Lightweight suffix-only commit path for zero-sync passthrough steps:
+        # skips extra argmax kernel & full tree observation while keeping Tier-1 suffix live!
+        if not self._pending_trees:
+            batch_output = orig_verify(batch, *args, **kwargs)
+            accept_lens_t = getattr(batch_output, "accept_lens", None)
+            next_tok_t = getattr(batch_output, "next_token_ids", None)
+            if (
+                accept_lens_t is not None
+                and next_tok_t is not None
+                and accept_lens_t.numel() == bs
+                and next_tok_t.numel() >= bs * D
+            ):
+                accept_lens = [int(x) for x in accept_lens_t.detach().cpu().tolist()]
+                pred_rows = next_tok_t[: bs * D].detach().reshape(bs, D).cpu().tolist()
+                for i, (rid, rtok, n_emitted) in enumerate(
+                    zip(self._pending_rids, self._pending_root_toks, accept_lens)
+                ):
+                    ctx = self.proposer._requests.get(rid)
+                    if ctx is None or n_emitted <= 0:
+                        continue
+                    emitted = [int(t) for t in pred_rows[i][: min(n_emitted, D)]]
+                    if not emitted:
+                        continue
+                    committed = [int(rtok)] + emitted[:-1]
+                    ctx.committed_tokens.extend(committed)
+                    ctx.suffix_idx.extend(committed)
+                    ctx.pending_spine = None
+                    ctx.pending_graft_fp = False
+            self._pending_rids.clear()
+            self._pending_root_toks.clear()
+            return batch_output
+
         captured_argmax_gpu: torch.Tensor | None = None
 
         # Temporarily intercept `eagle_sample` in `eagle_worker_common` (if imported)
@@ -995,6 +1053,7 @@ class SGLang2DTreeLLRController:
 
         self._pending_trees.clear()
         self._pending_rids.clear()
+        self._pending_root_toks.clear()
         return batch_output
 
     def intercept_verify(
@@ -1004,8 +1063,37 @@ class SGLang2DTreeLLRController:
         spec_info: Any,
     ) -> Any:
         """Legacy V1 ``EAGLEWorker.verify(batch, spec_info)`` interceptor."""
-        if self._pending_verify_passthrough or not self._pending_trees:
+        if self._pending_verify_passthrough or not self._pending_rids:
             return orig_verify(batch, spec_info)
+
+        if not self._pending_trees:
+            out = orig_verify(batch, spec_info)
+            verify_output = out[1] if isinstance(out, tuple) and len(out) >= 2 else out
+            accept_lens = list(getattr(verify_output, "accept_length_per_req_cpu", None) or [])
+            verified_id_t = getattr(verify_output, "verified_id", None)
+            reqs = getattr(batch, "reqs", None) or []
+            bs = len(self._pending_rids)
+            if verified_id_t is not None and len(accept_lens) == bs and len(reqs) == bs:
+                all_verified = [int(x) for x in verified_id_t.detach().cpu().tolist()]
+                cursor = 0
+                for rid, rtok, acc_len, req in zip(
+                    self._pending_rids, self._pending_root_toks, accept_lens, reqs
+                ):
+                    n_emitted = int(acc_len) + 1
+                    emitted = all_verified[cursor : cursor + n_emitted]
+                    cursor += n_emitted
+                    ctx = self.proposer._requests.get(rid)
+                    if ctx is not None and emitted:
+                        committed = [int(rtok)] + emitted[:-1]
+                        ctx.committed_tokens.extend(committed)
+                        ctx.suffix_idx.extend(committed)
+                        ctx.pending_spine = None
+                        ctx.pending_graft_fp = False
+                    if callable(getattr(req, "finished", None)) and req.finished():
+                        self.on_request_finished(rid)
+            self._pending_rids.clear()
+            self._pending_root_toks.clear()
+            return out
 
         orig_spec_verify = getattr(spec_info, "verify", None)
         captured_argmax: list[list[int]] | None = None
