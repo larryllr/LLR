@@ -192,7 +192,7 @@ def eval_arm(
     outputs: dict[str, list[int]] = {}
     parity_vs_ar = 0
     parity_vs_base = 0
-    for tid, split, pids in prompts:
+    for idx_p, (tid, split, pids) in enumerate(prompts, 1):
         torch.cuda.synchronize()
         t0 = time.perf_counter()
         res = runner.generate(pids, max_new_tokens=max_new_tokens, sampling=sampling, eos_token_id=eos_id)
@@ -204,6 +204,10 @@ def eval_arm(
             parity_vs_ar += 1
         if base_outputs is not None and outputs[tid] == base_outputs[tid]:
             parity_vs_base += 1
+        if idx_p % 8 == 0 and idx_p < len(prompts):
+            so_far_tok = sum(x["tokens"] for x in per_prompt) + ntok
+            so_far_t = sum(x["wall_s"] for x in per_prompt) + dt
+            log(f"    ... [{name}] {idx_p}/{len(prompts)} prompts ({so_far_tok / max(so_far_t, 1e-9):.2f} tok/s)")
 
         rec: dict[str, Any] = {
             "task_id": tid,
