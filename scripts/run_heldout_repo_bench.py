@@ -314,7 +314,12 @@ def _run_vllm_mode_worker(args: argparse.Namespace) -> int:
         speculative_config=spec_cfg,
     )
 
-    from run_vllm_concurrent_bench import _collect_vllm_llr_stats, _read_vllm_spec_counters, _reset_vllm_llr_state
+    from run_vllm_concurrent_bench import (
+        _diff_spec_counters,
+        _read_vllm_spec_counters,
+        _worker_get_llr_stats,
+        _worker_reset_speculator,
+    )
 
     sp = SamplingParams(temperature=0.0, max_tokens=args.max_tokens)
     warm_sp = SamplingParams(temperature=0.0, max_tokens=24)
@@ -326,9 +331,12 @@ def _run_vllm_mode_worker(args: argparse.Namespace) -> int:
     saved_tokens_b4: list[list[int]] = []
     try:
         for B in batch_sizes:
-            _reset_vllm_llr_state(llm)
+            try:
+                llm.collective_rpc(_worker_reset_speculator)
+            except Exception as e:
+                print(f"  [warn] speculator reset_state RPC skipped: {e}", flush=True)
             llm.reset_prefix_cache()
-            c_before = _read_vllm_spec_counters(llm)
+            c_before = _read_vllm_spec_counters()
 
             waves = [formatted_prompts[i : i + B] for i in range(0, len(formatted_prompts), B)]
             task_waves = [tasks[i : i + B] for i in range(0, len(tasks), B)]
@@ -372,11 +380,16 @@ def _run_vllm_mode_worker(args: argparse.Namespace) -> int:
                 total_wall_s += dt
                 wave_records.append({"wave_idx": wi, "tokens": wtoks, "wall_s": round(dt, 5), "tps": round(wtoks / max(dt, 1e-9), 2)})
 
-            c_after = _read_vllm_spec_counters(llm)
-            n_drafts = max(0.0, c_after["num_drafts"] - c_before["num_drafts"])
-            n_acc = max(0.0, c_after["num_accepted_tokens"] - c_before["num_accepted_tokens"])
-            tau = (1.0 + n_acc / n_drafts) if n_drafts > 0 else 1.0
-            llr_stats = _collect_vllm_llr_stats(llm) if ("llr" in mode or "suffix_repo" in mode) else None
+            c_after = _read_vllm_spec_counters()
+            spec_diff = _diff_spec_counters(c_after, c_before)
+            tau = float(spec_diff.get("tau", 1.0))
+            llr_stats = None
+            if "llr" in mode or "suffix_repo" in mode:
+                try:
+                    st_list = llm.collective_rpc(_worker_get_llr_stats)
+                    llr_stats = next((x for x in (st_list or []) if isinstance(x, dict)), None)
+                except Exception:
+                    llr_stats = None
 
             if B == 1:
                 saved_tokens_b1 = all_tok_seqs
@@ -724,7 +737,7 @@ def main() -> int:
     import torch
     payload = {
         "provenance": {
-            **_git_provenance(),
+            **_git_provenance(REPO_ROOT),
             "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "engine": args.engine,
             "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",

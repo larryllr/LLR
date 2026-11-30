@@ -214,23 +214,30 @@ async def _run_poisson_wave(
 
 
 def _spec_config_for_mode(mode: str, eagle3_model: str) -> tuple[dict[str, Any], dict[str, str]]:
-    env_extra: dict[str, str] = {"VLLM_LLR_TENANT_ISOLATION": "1"}
     if mode == "suffix_k8":
         return {"method": "suffix", "num_speculative_tokens": 8}, {}
-    if mode == "llr_k8":
-        return {"method": "llr", "num_speculative_tokens": 8, "speculator_options": {"tenant_isolation": True}}, env_extra
+    if mode == "llr_shared_k8":
+        return {"method": "llr", "num_speculative_tokens": 8, "speculator_options": {"tenant_isolation": False}}, {
+            "VLLM_LLR_TENANT_ISOLATION": "0"
+        }
+    if mode == "llr_isolated_k8":
+        return {"method": "llr", "num_speculative_tokens": 8, "speculator_options": {"tenant_isolation": True}}, {
+            "VLLM_LLR_TENANT_ISOLATION": "1"
+        }
     if mode == "eagle3_k8":
         return {"method": "eagle3", "model": eagle3_model, "num_speculative_tokens": 8}, {}
     if mode == "eagle3_k5":
         return {"method": "eagle3", "model": eagle3_model, "num_speculative_tokens": 5}, {}
     if mode == "llr_eagle3_v3_k8":
-        env_extra["VLLM_LLR_QUANTIZE_DRAFT_FP8"] = "1"
-        return {
-            "method": "llr_eagle3",
-            "model": eagle3_model,
-            "num_speculative_tokens": 8,
-            "speculator_options": {"eagle_steps": 4, "quantize_draft_fp8": True, "tenant_isolation": True},
-        }, env_extra
+        return (
+            {
+                "method": "llr_eagle3",
+                "model": eagle3_model,
+                "num_speculative_tokens": 8,
+                "speculator_options": {"eagle_steps": 4, "quantize_draft_fp8": True, "tenant_isolation": True},
+            },
+            {"VLLM_LLR_QUANTIZE_DRAFT_FP8": "1", "VLLM_LLR_TENANT_ISOLATION": "1"},
+        )
     raise ValueError(f"Unknown online mode: {mode}")
 
 
@@ -244,7 +251,7 @@ def main() -> int:
     parser.add_argument("--gpu-mem-util", type=float, default=0.88)
     parser.add_argument("--rates", default="2.0,4.0")
     parser.add_argument("--num-requests", type=int, default=64)
-    parser.add_argument("--methods", default="suffix_k8,llr_k8,eagle3_k8,eagle3_k5,llr_eagle3_v3_k8")
+    parser.add_argument("--methods", default="suffix_k8,llr_shared_k8,llr_isolated_k8,eagle3_k8,eagle3_k5,llr_eagle3_v3_k8")
     parser.add_argument("--port", type=int, default=8123)
     parser.add_argument("--out", default="results/l4_vllm_online_poisson.json")
     args = parser.parse_args()
@@ -255,7 +262,7 @@ def main() -> int:
     methods = [m.strip() for m in args.methods.split(",") if m.strip()]
     base_url = f"http://127.0.0.1:{args.port}"
 
-    results: dict[str, Any] = {}
+    results: dict[str, Any] = {m: {} for m in methods}
     for mode in methods:
         spec_cfg, env_extra = _spec_config_for_mode(mode, args.eagle3_model)
         env = os.environ.copy()
@@ -278,34 +285,34 @@ def main() -> int:
             "--port", str(args.port),
             "--speculative-config", json.dumps(spec_cfg),
         ]
-        print(f"\n=== [Online Poisson] Launching stock vllm serve ({mode}) ===", flush=True)
-        log_f = open(f"/tmp/vllm_online_{mode}.log", "w")
-        proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, env=env, start_new_session=True)
-        try:
-            asyncio.run(_wait_server_ready(base_url, timeout_s=360.0))
-            mode_rates: dict[str, Any] = {}
-            for rate in rates:
-                rk = f"{rate:.1f}"
+        # Restart stock `vllm serve` fresh for EVERY (mode, rate) so cross-request suffix
+        # ring buffers never carry over from lambda=2.0 into lambda=4.0!
+        for rate in rates:
+            rk = f"{rate:.1f}"
+            print(f"\n=== [Online Poisson] Launching fresh stock vllm serve ({mode}, lambda={rk}) ===", flush=True)
+            log_f = open(f"/tmp/vllm_online_{mode}_{rk}.log", "w")
+            proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+            try:
+                asyncio.run(_wait_server_ready(base_url, timeout_s=360.0))
                 res = asyncio.run(_run_poisson_wave(base_url, args.model, items, rate, args.max_tokens))
-                mode_rates[rk] = res
+                results[mode][rk] = res
                 print(
                     f"  [{mode:18s}] lambda={rate:.1f} req/s | peak_conc={res['peak_in_flight']:2d} | "
                     f"sust={res['sustained_tps']:6.1f} tok/s | TTFT p50/p95={res['ttft_p50_ms']:.0f}/{res['ttft_p95_ms']:.0f}ms | "
                     f"TPOT p50={res['tpot_p50_ms']:.1f}ms | E2E p50/p95={res['e2e_p50_ms']:.0f}/{res['e2e_p95_ms']:.0f}ms",
                     flush=True,
                 )
-            results[mode] = mode_rates
-        finally:
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-                proc.wait(timeout=20)
-            except Exception:
+            finally:
                 try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                    proc.wait(timeout=20)
                 except Exception:
-                    pass
-            log_f.close()
-            time.sleep(3)
+                    try:
+                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    except Exception:
+                        pass
+                log_f.close()
+                time.sleep(3)
 
     # Paired bootstrap CIs across all 64 per-request E2E latencies
     comparisons: dict[str, Any] = {}
@@ -313,7 +320,8 @@ def main() -> int:
         rk = f"{rate:.1f}"
         comparisons[rk] = {}
         pairs = [
-            ("llr_k8", "suffix_k8"),
+            ("llr_shared_k8", "suffix_k8"),
+            ("llr_isolated_k8", "suffix_k8"),
             ("llr_eagle3_v3_k8", "eagle3_k8"),
             ("llr_eagle3_v3_k8", "eagle3_k5"),
         ]
@@ -326,7 +334,7 @@ def main() -> int:
     import torch
     payload = {
         "provenance": {
-            **_git_provenance(),
+            **_git_provenance(REPO_ROOT),
             "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
             "model_id": args.model,
