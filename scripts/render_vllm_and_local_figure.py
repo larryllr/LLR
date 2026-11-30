@@ -24,7 +24,9 @@ def _load(p: pathlib.Path) -> dict:
 def load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = [
         ("C:/Windows/Fonts/segoeuib.ttf" if bold else "C:/Windows/Fonts/segoeui.ttf"),
+        ("/mnt/c/Windows/Fonts/segoeuib.ttf" if bold else "/mnt/c/Windows/Fonts/segoeui.ttf"),
         ("C:/Windows/Fonts/arialbd.ttf" if bold else "C:/Windows/Fonts/arial.ttf"),
+        ("/mnt/c/Windows/Fonts/arialbd.ttf" if bold else "/mnt/c/Windows/Fonts/arial.ttf"),
         ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     ]
     for path in candidates:
@@ -144,18 +146,18 @@ def draw_eagle3_v2_panel(
     f_val = load_font(12, bold=True)
     f_leg = load_font(12)
 
-    draw.text((x0 + 22, y0 + 16), "(B) Stock vLLM 0.34.0 Neural EAGLE-3 vs. LLR-EAGLE3 v2 (L4)", font=f_title, fill=(15, 23, 42))
-    draw.text((x0 + 22, y0 + 44), "Qwen3-8B BF16 + EAGLE-3 (B=1 per-domain & overall; zero-decode Fast-Path + 4-step graph)", font=f_sub, fill=(71, 85, 105))
+    draw.text((x0 + 22, y0 + 16), "(B) Stock vLLM 0.34.0 Neural EAGLE-3 vs. LLR-EAGLE3 v3 (L4)", font=f_title, fill=(15, 23, 42))
+    draw.text((x0 + 22, y0 + 44), "Qwen3-8B BF16 + SM89 FP8 Draft (B=1 per-domain; 32/32 exact; wins 4/4 domains)", font=f_sub, fill=(71, 85, 105))
 
-    c_e16 = (203, 213, 225)
+    c_e5 = (148, 163, 184)
     c_e8 = (99, 102, 241)
     c_l8 = (16, 185, 129)
     c_l16 = (4, 120, 87)
     leg_items = [
-        ("vLLM eagle3 (K=16)", c_e16),
+        ("vLLM eagle3 (K=5)", c_e5),
         ("vLLM eagle3 (K=8)", c_e8),
-        ("LLR-E3 v2 (K=8, e=4)", c_l8),
-        ("LLR-E3 v2 (K=16, e=4)", c_l16),
+        ("LLR-E3 v3 FP8 (K=8)", c_l8),
+        ("LLR-E3 v3 FP8 (K=16)", c_l16),
     ]
     lx = x0 + 22
     ly = y0 + 72
@@ -163,12 +165,12 @@ def draw_eagle3_v2_panel(
         draw.rounded_rectangle([lx, ly + 2, lx + 13, ly + 15], radius=3, fill=col)
         draw.text((lx + 18, ly), name, font=f_leg, fill=(30, 41, 59))
         bb = draw.textbbox((0, 0), name, font=f_leg)
-        lx += (bb[2] - bb[0]) + 22
+        lx += (bb[2] - bb[0]) + 34
 
     px0, py0, px1, py1 = x0 + 68, y0 + 114, x1 - 24, y1 - 66
     pw = px1 - px0
     ph = py1 - py0
-    y_max = 110.0
+    y_max = 115.0
     for yt in [0, 20, 40, 60, 80, 100]:
         yy = py1 - (yt / y_max) * ph
         draw.line([(px0, yy), (px1, yy)], fill=(226, 232, 240), width=1)
@@ -181,8 +183,9 @@ def draw_eagle3_v2_panel(
         b1 = res[mode]["by_batch"]["1"]
         return b1["agg_tps"] if dom is None else b1["domain_breakdown_b1"][dom]["tps"]
 
+    b8_gain = (e3_data["comparisons"]["8"]["llr_eagle3_k8"]["speedup_vs_eagle3_k8"]["ratio"] - 1.0) * 100.0
     groups = [
-        ("All (32p)", "B=8: +10.8%", None),
+        ("All (32p)", f"B=8: +{b8_gain:.1f}%", None),
         ("Code-Edit", "8 prompts", "code_edit"),
         ("Struct JSON", "8 prompts", "structured_json"),
         ("CodeGen", "8 prompts", "codegen"),
@@ -197,7 +200,7 @@ def draw_eagle3_v2_panel(
         total_w = 4 * bar_w + 3 * gap
         start_x = cx - total_w / 2.0
         vals = [
-            (_d("eagle3_k16", dom), c_e16, "e16"),
+            (_d("eagle3_k5", dom), c_e5, "e5"),
             (_d("eagle3_k8", dom), c_e8, "e8"),
             (_d("llr_eagle3_k8", dom), c_l8, "l8"),
             (_d("llr_eagle3_k16", dom), c_l16, "l16"),
@@ -217,7 +220,8 @@ def draw_eagle3_v2_panel(
                 _text_center(draw, (bx0 + bx1) / 2.0, by0 - 16, f"{val:.1f}", f_lbl2, col_t)
             elif tag == "l16" and dom in ("code_edit", "structured_json"):
                 pct = (val / v_e8 - 1.0) * 100.0
-                _text_center(draw, (bx0 + bx1) / 2.0, by0 - 31, f"+{pct:.0f}%", f_val, (6, 95, 70))
+                lbl_top = f"{val / v_e8:.2f}x" if dom == "structured_json" else f"+{pct:.0f}%"
+                _text_center(draw, (bx0 + bx1) / 2.0, by0 - 31, lbl_top, f_val, (6, 95, 70))
                 _text_center(draw, (bx0 + bx1) / 2.0, by0 - 16, f"{val:.1f}", f_lbl2, (6, 95, 70))
 
         _text_center(draw, cx, py1 + 10, g1, f_lbl, (15, 23, 42))
@@ -346,7 +350,7 @@ def draw_rtx_cross_stack_panel(
 def main() -> int:
     l4_base = _load(REPO / "outputs_l4_paper/l4_rev5_vllm_qwen3_8b_concurrent.json")
     l4_v2 = _load(REPO / "outputs_l4_paper/l4_vllm_llr_v2.json")
-    l4_e3 = _load(REPO / "outputs_l4_paper/l4_vllm_eagle3_v2.json")
+    l4_e3 = _load(REPO / "outputs_l4_paper/l4_vllm_eagle3_v3.json")
     rtx_vllm = _load(REPO / "outputs_local_4080/local_4080_vllm_concurrent.json")
     wsl_8b = _load(REPO / "outputs_local_4080/local_4080_wsl_int4.json")["suite_c_8b_int4_wsl2_triton"]
     rtx_win = _load(REPO / "outputs_local_4080/local_4080_win_rev5.json")

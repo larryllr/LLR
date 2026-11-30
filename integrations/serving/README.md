@@ -1,12 +1,14 @@
-# Production Serving Integrations: One-Click vLLM V1 Plugin & SGLang Adapter
+# Production Serving Integrations: One-Click vLLM V1 Plugin & One-Click SGLang 2D-Tree CLI
 
-LLR ships a **zero-patch, one-click native vLLM V1 general plugin** (`method="llr"` and `method="llr_eagle3"`) registered automatically via `pyproject.toml`'s `vllm.general_plugins` entry point, plus low-level `VLLMLLRProposer` and `SGLangLLRAdapter` adapters for custom serving stacks.
+LLR ships **two zero-patch, one-click production serving integrations** with zero source forks:
+1. **One-Click Official vLLM V1 General Plugin (`method="llr"` & `method="llr_eagle3"` v3)**: Auto-discovered by stock `vllm>=0.34.0` via `vllm.general_plugins` (`~4 MiB` extra GPU Triton state, automatic SM89 FP8 draft quantization, zero host sync). Best high-concurrency scaling (`B = 4, 8, 16`)!
+2. **One-Click Zero-Patch SGLang 2D-Tree LLR (`llr-sglang-serve`)**: Attaches directly onto unmodified `sglang>=0.5.10` / `0.5.23+` `EAGLEWorkerV2` (full CUDA-graphed 2D tree width `D = 32`, Zero-Draft 2D Suffix Fast-Path up to depth 24, zero-sync passthrough, high-signal 2D multi-source grafting). Highest single-stream `B = 1` speed (**`50.2 tok/s` cold**, **`132.3 tok/s` / `4.13×`** workspace repo-corpus)!
 
 ---
 
-## Quickstart 1 (Recommended): One-Click Official vLLM V1 Plugin (Zero Patches, ~4 MiB Extra VRAM)
+## Quickstart 1: One-Click Official vLLM V1 Plugin (Zero Patches, `~4 MiB` Extra VRAM)
 
-Install `llr-spec` into your vLLM environment — **no vLLM source patches and no extra environment variables required**:
+Install `llr-spec` into your vLLM environment — **no vLLM source patches required**:
 
 ```bash
 pip install -e .  # registers `method="llr"` & `method="llr_eagle3"` via vllm.general_plugins
@@ -19,16 +21,15 @@ pip install -e .  # registers `method="llr"` & `method="llr_eagle3"` via vllm.ge
 vllm serve Qwen/Qwen3-8B \
     --speculative-config '{"method": "llr", "num_speculative_tokens": 8}'
 
-# 2. Optional: pre-warm GPU Suffix + 3-Gram Target Bank from a repo corpus (`llr-index-repo`)
-#    or enable strict per-tenant isolation:
-VLLM_LLR_CORPUS_PATH=/path/to/repo.llr.json \
-VLLM_LLR_TENANT_ISOLATION=0 \
-vllm serve Qwen/Qwen3-8B \
-    --speculative-config '{"method": "llr", "num_speculative_tokens": 8}'
-
-# 3. Neural EAGLE-3 + LLR GPU Hybrid:
+# 2. Neural EAGLE-3 + LLR v3 GPU Hybrid (auto SM89 FP8 draft + Zero-Decode Fast-Path + Mid-Chain):
 vllm serve Qwen/Qwen3-8B \
     --speculative-config '{"method": "llr_eagle3", "model": "Tengyunw/qwen3_8b_eagle3", "num_speculative_tokens": 8}'
+
+# 3. Workspace / Repo-Corpus Mode (index your codebase in ~0.5s for 2.88x-3.73x speedups!):
+llr-index-repo --repo /path/to/repo --model Qwen/Qwen3-8B --out repo.llr.json
+VLLM_LLR_CORPUS_PATH=repo.llr.json \
+vllm serve Qwen/Qwen3-8B \
+    --speculative-config '{"method": "llr_eagle3", "model": "Tengyunw/qwen3_8b_eagle3", "num_speculative_tokens": 16}'
 ```
 
 ### Python (`vllm.LLM`)
@@ -39,31 +40,65 @@ from vllm import LLM, SamplingParams
 llm = LLM(
     model="Qwen/Qwen3-8B",
     speculative_config={
-        "method": "llr",
+        "method": "llr_eagle3",
+        "model": "Tengyunw/qwen3_8b_eagle3",
         "num_speculative_tokens": 8,
-        # Optional fine-grained controls:
-        "speculator_options": {
-            "enable_regraft": True,
-            "enable_ngram_bank": True,
-            "tenant_isolation": False,
-            # "corpus_path": "/path/to/repo.llr.json",
-        },
+        # Optional: "speculator_options": {"corpus_path": "repo.llr.json", "tenant_isolation": False}
     },
 )
 outputs = llm.generate(["def merge_intervals(intervals):"], SamplingParams(temperature=0.0, max_tokens=160))
 ```
 
-### How `method="llr"` Works Inside Stock vLLM V1 (`llr/plugins/vllm_llr_kernels.py`)
+---
 
-`LLRSpeculator` subclasses vLLM's native GPU `SuffixSpeculator` and adds **100% GPU-resident, zero-host-sync, CUDA-graph-safe Triton kernels** (~4.0 MiB extra VRAM):
-1. **Masked Rejected-Logit Harvester**: Split-V Triton argmax that early-exits immediately on accepted rows (0 HBM reads) and harvests target-model argmax predictions ONLY on rejected draft rows.
-2. **3-Way Counterfactual Edit Spines + 2-Token Rolling Re-Anchor**: Recovers exact deletion shift-left (`bonus == d_1`), coherent substitution (`t_0 == d_1`) target-logit chains, and multi-token BPE edit boundaries.
-3. **Lock-Free Online GPU 3-Gram & 2-Gram Target Bank**: Continuously updated every decode step from active prompts, committed tokens across concurrent requests, and rejected target logits (with committed ground-truth priority protection and slot-generation tenant isolation).
-4. **Weak-Suffix Override & Tail Completion**: Preserves strong multi-token suffix/corpus matches while replacing vLLM `SuffixSpeculator`'s noisy 1-token matches and degenerate `[last_tok, last_tok, ...]` filler slots.
+## Quickstart 2: One-Click Zero-Patch SGLang 2D-Tree LLR (`llr-sglang-serve`)
 
-### Real-GPU Continuous-Batching Benchmarks on Stock Unpatched `vllm==0.34.0`
+Launch an unmodified SGLang server (`sglang>=0.5.10` / `0.5.23+`) with full 2D-Tree LLR (`EAGLEWorkerV2`, in-place `VerifyMask.buffer`, depth-24 Zero-Draft 2D Fast-Path inside CUDA-graphed `D = 32`, zero-sync passthrough, high-signal 2D grafting):
 
-All runs use cold-corpus `reset_state()` before every batch size `B`, 32 balanced prompts across 4 domains (Code-Edit, Structured JSON, CodeGen, GSM8K), `K = 8`, `max_tokens = 160`, `temperature = 0.0`, `enable_prefix_caching = False`.
+```bash
+# 1. Cold-corpus 2D-Tree LLR (smart EAGLE-3 defaults: steps=5, topk=4, draft_tokens=32, max_fp_depth=24):
+llr-sglang-serve \
+    --model-path Qwen/Qwen3-8B \
+    --speculative-draft-model-path Tengyunw/qwen3_8b_eagle3 \
+    --attention-backend triton \
+    --port 30000
+
+# 2. One-Click Workspace / Repo-Corpus 2D-Tree LLR (auto-indexes --repo in ~0.6s -> 4.13x B=1 / 3.17x B=8!):
+llr-sglang-serve \
+    --model-path Qwen/Qwen3-8B \
+    --speculative-draft-model-path Tengyunw/qwen3_8b_eagle3 \
+    --repo /path/to/your/codebase \
+    --attention-backend triton \
+    --port 30000
+```
+
+Or enable inside Python (`sglang.Engine`):
+
+```python
+from llr.plugins.sglang_plugin import enable_sglang_llr_runtime
+import sglang as sgl
+
+enable_sglang_llr_runtime(corpus_path="repo.llr.json", max_fastpath_depth=24)
+engine = sgl.Engine(
+    model_path="Qwen/Qwen3-8B",
+    dtype="bfloat16",
+    attention_backend="triton",
+    speculative_algorithm="EAGLE3",
+    speculative_draft_model_path="Tengyunw/qwen3_8b_eagle3",
+    speculative_num_steps=5,
+    speculative_eagle_topk=4,
+    speculative_num_draft_tokens=32,
+    disable_overlap_schedule=True,
+)
+```
+
+---
+
+## Real-GPU Benchmarks on Unmodified Stock Engines (NVIDIA L4 24 GiB & RTX 4080 12 GiB)
+
+All cold-corpus benchmarks use 32 balanced prompts across 4 domains (Code-Edit, Structured JSON, CodeGen, GSM8K), `max_tokens = 160`, `temperature = 0.0`, prefix/radix cache disabled, and clean state resets before every batch size `B`. All workspace repo-corpus benchmarks index real `llr/` Python source files (~127K–143K tokens in `0.54–0.63s`) and evaluate 16 realistic refactoring & code-editing prompts.
+
+### 1. Stock `vllm==0.34.0` Zero-Extra-VRAM `method="llr"` v2 (`K = 8`)
 
 #### NVIDIA L4 (24 GiB) — `Qwen/Qwen3-8B` BF16 (`outputs_l4_paper/l4_vllm_llr_v2.json`)
 
@@ -83,22 +118,41 @@ All runs use cold-corpus `reset_state()` before every batch size `B`, 32 balance
 | **`B = 8`** | `666.7 tok/s` | `628.4 tok/s` | `780.0 tok/s` (`τ=1.89`) | **`820.4 tok/s` (`τ=2.04`)** | **`1.235×`** `[1.21, 1.28]` | **`+5.2%`** `[+1.0%, +8.7%]` | `1433 → 1349 ms` (`-5.9%`) |
 | **`B = 16`** | `1256.6 tok/s` | `1063.5 tok/s` (`0.85×`) | `1353.6 tok/s` (`τ=1.88`) | **`1447.3 tok/s` (`τ=2.03`)** | **`1.152×`** `[1.14, 1.17]` | **`+6.9%`** `[+6.1%, +7.8%]` | `1623 → 1529 ms` (`-5.8%`) |
 
-#### NVIDIA L4 (24 GiB) Neural Hybrid — `method="llr_eagle3"` v2 vs Stock vLLM `eagle3` (`outputs_l4_paper/l4_vllm_eagle3_v2.json`)
+### 2. Stock `vllm==0.34.0` Neural Hybrid `method="llr_eagle3"` v3 — SM89 FP8 Draft (`outputs_l4_paper/l4_vllm_eagle3_v3.json`)
 
-`Qwen/Qwen3-8B` BF16 + `Tengyunw/qwen3_8b_eagle3`, zero-decode Fast-Path bypass + decoupled 4-step CUDA graph + mid-chain Suffix/Bank extension, 32 balanced prompts, `max_tokens = 160`, `temperature = 0.0`:
+`Qwen/Qwen3-8B` BF16 (100% untouched target) + `Tengyunw/qwen3_8b_eagle3` (online SM89 FP8 `fc` + `layers[0]` + 32K `lm_head`, decoupled 4-step graph, Zero-Decode Fast-Path, Mid-Chain Suffix/Corpus/Bank):
 
-| Config & Concurrency | Stock `eagle3` (`K=8`) | Tuned `eagle3` (`K=5` / `K=16`) | **One-Click `llr_eagle3` v2** | vs `eagle3` (`K=8`, 95% CI) | vs Tuned/Matched `eagle3` | E2E P95 (`e3_8 → LLR`) |
+| Concurrency | Stock `eagle3` (`K=8`) | Tuned `eagle3` (`K=5`) | BF16-Draft `llr_e3` | **One-Click `llr_eagle3` v3 (FP8)** | vs `eagle3` (`K=8`, 95% CI) | E2E P95 (`e3_8 → v3`) |
 |---|---:|---:|---:|---:|---:|---:|
-| **`B = 1` (`K=8, e=4`)** | `37.0 tok/s` (`τ=3.36`) | `38.2` (`K=5`) | **`43.8 tok/s`** (`τ=3.34`) | **`+18.5%`** `[+10.7%, +28.2%]` (`+44.9%` CE / `+66.9%` JSON / `+10.5%` CG) | **`+14.7%`** `[+7.1%, +24.7%]` vs `K=5` | `5677 → 4976 ms` (`-12.3%`) |
-| **`B = 1` (`K=16, e=4`)** | `37.0 tok/s` (`τ=3.36`) | `28.8` (`K=16`) | **`42.8 tok/s`** (`τ=3.57`) | **`+15.9%`** `[+6.7%, +28.3%]` (**`+95.3%` / `89.8` JSON**, `+50.5%` CE) | **`+48.6%`** `[+37.4%, +63.9%]` vs `K=16` | `5677 → 5351 ms` (`-5.7%`) |
-| **`B = 4` (`K=8, e=4`)** | `90.5 tok/s` (`τ=3.36`) | `96.2` (`K=5`) | **`95.8 tok/s`** (`τ=3.36`) | `+5.9%` `[-1.5%, +12.6%]` | `-0.4%` vs `K=5` (`+33.1%` vs `K=16`) | `7082 → 5884 ms` (`-16.9%`) |
-| **`B = 8` (`K=8, e=4`)** | `164.0 tok/s` (`τ=3.33`) | `168.6` (`K=5`) | **`181.7 tok/s`** (`τ=3.38`) | **`+10.8%`** `[+8.0%, +13.8%]` (4/4 waves) | **`+7.8%`** `[+4.3%, +12.1%]` vs `K=5` | `6462 → 5911 ms` (`-8.5%`) |
+| **`B = 1` (`K=8`)** | `37.1 tok/s` | `38.1 tok/s` | `43.6 tok/s` | **`46.0 tok/s`** (`32/32` exact!) | **`+24.1%`** `[+16.3%, +34.3%]` (**4/4 dom.**: `+50.1%` CE, `+72.0%` JSON, `+14.2%` CG, `+5.5%` GSM8K; **`+20.7%`** vs `K=5`) | `5594 → 4739 ms` (`-15.3%`) |
+| **`B = 1` (`K=16`)** | `37.1 tok/s` | `38.1 tok/s` | — | **`44.1 tok/s`** (**`92.2` JSON = `2.01×`**, `54.4` CE) | **`+19.0%`** `[+9.8%, +32.5%]` | `5594 → 5229 ms` (`-6.5%`) |
+| **`B = 4` (`K=8`)** | `90.9 tok/s` | `96.1 tok/s` | `95.5 tok/s` | **`102.4 tok/s`** (`29/32` parity) | **`+12.7%`** `[+3.6%, +20.7%]` (`+6.6%` vs `K=5`) | `7080 → 5492 ms` (`-22.4%`) |
+| **`B = 8` (`K=8`)** | `163.8 tok/s` | `168.4 tok/s` | `180.7 tok/s` | **`191.0 tok/s`** | **`+16.7%`** `[+11.6%, +20.0%]` (`+13.4%` vs `K=5`) | `6448 → 5765 ms` (`-10.6%`) |
+
+### 3. Stock `sglang==0.5.23` (`EAGLEWorkerV2`, `D = 32`) One-Click 2D-Tree LLR (`outputs_l4_paper/l4_sglang_2d_tree_bench.json`)
+
+| Concurrency | Stock SGLang `AR` | SGLang 2D `E3` (Overlap) | SGLang 2D `E3` | **One-Click SGLang + LLR 2D** | vs `E3` / Overlap (95% CI) | E2E P95 (`E3 → LLR`) |
+|---|---:|---:|---:|---:|---:|---:|
+| **`B = 1`** | `16.7 tok/s` | `41.9 tok/s` (`τ=3.83`) | `41.8 tok/s` (`τ=3.83`) | **`50.2 tok/s`** (`τ=4.58`, **`3.01×` AR**) | **`+19.9%`** `[+9.6%, +35.1%]` (**`94.1` JSON = `2.12×`**, `+58.5%` CE, `+1.1%` CG) | `4634 → 4239 ms` (`-8.5%`) |
+| **`B = 4`** | `50.7 tok/s` | `114.8 tok/s` (`τ=3.83`) | `113.3 tok/s` (`τ=3.83`) | **`115.0 tok/s`** (`τ=4.68`, `2.27×` AR) | **`+1.6%`** (`+0.2%` vs Overlap) | `4985 → 4721 ms` (`-5.3%`) |
+| **`B = 8`** | `99.8 tok/s` | `162.9 tok/s` (`τ=3.85`) | `164.7 tok/s` (`τ=3.85`) | **`174.2 tok/s`** (`τ=4.60`, `1.75×` AR) | **`+5.8%`** (**`+6.9%`** vs Overlap) | `6353 → 6259 ms` (`-1.5%`) |
+
+### 4. Real Workspace / Repo-Corpus Coding Suite (`llr/` Codebase, `127K–143K` Tokens Indexed in `~0.6s`, `16/16 = 100%` Exact Parity!)
+
+| Engine & Concurrency | Stock `eagle3` / 2D `E3` | **One-Click LLR (`K=8` / `D=32`)** | **One-Click LLR (`K=16`)** | Peak Speedup (95% CI) | E2E P95 Reduction |
+|---|---:|---:|---:|---:|---:|
+| **vLLM 0.34 `B = 1`** | `31.5 tok/s` (`τ=2.85`) | `90.7 tok/s` (`2.88×`, `τ=7.10`) | **`117.3 tok/s`** (`τ=10.83`, `16/16` ex.) | **`3.73×`** `[3.09×, 4.42×]` (`repo_edit 4.27×`) | `5891 → 1932 ms` (**`-67.2%`**) |
+| **vLLM 0.34 `B = 4`** | `93.1 tok/s` (`τ=2.86`) | `229.4 tok/s` (`2.46×`) | **`267.6 tok/s`** (`16/16` ex.) | **`2.87×`** `[2.06×, 3.81×]` | `7020 → 3508 ms` (**`-50.0%`**) |
+| **vLLM 0.34 `B = 8`** | `163.7 tok/s` (`τ=2.86`) | `353.8 tok/s` (`2.16×`) | **`354.7 tok/s`** | **`2.17×`** `[1.69×, 2.91×]` | `7843 → 4164 ms` (**`-46.9%`**) |
+| **SGLang 0.5.23 `B = 1`** | `32.0 / 32.3` (`τ=2.98`) | **`132.3 tok/s`** (`τ=12.79`, `16/16` ex.) | — | **`4.13×`** `[3.37×, 5.05×]` (**`repo_edit 149.6 = 4.72×`!**) | `5498 → 1794 ms` (**`-67.4%`**) |
+| **SGLang 0.5.23 `B = 4`** | `98.5 / 99.3` (`τ=2.98`) | **`262.3 tok/s`** (`τ=12.73`, `16/16` ex.) | — | **`2.66×`** `[2.15×, 3.52×]` | `6332 → 2611 ms` (**`-58.8%`**) |
+| **SGLang 0.5.23 `B = 8`** | `103.9 / 104.0` (`τ=2.99`) | **`328.9 tok/s`** (`τ=12.79`) | — | **`3.17×`** `[2.55×, 3.92×]` | `11031 → 3515 ms` (**`-68.1%`**) |
 
 ---
 
-## Quickstart 2: Low-Level Multi-Request Python Companion (`VLLMLLRProposer` / `SGLangLLRAdapter`)
+## Quickstart 3: Low-Level Multi-Request Python Companion (`VLLMLLRProposer` / `SGLangLLRAdapter`)
 
-For custom serving loops or SGLang FlashInfer tree-attention workers (with bounded FIFO corpus eviction and per-tenant isolation via `tenant_id`):
+For custom serving loops or FlashInfer tree-attention workers (with bounded FIFO corpus eviction and per-tenant isolation via `tenant_id`):
 
 ```python
 from llr import CorpusSuffixIndex, LLRConfig, VLLMLLRProposer, SGLangLLRAdapter
@@ -123,4 +177,4 @@ proposer.on_finish_request("req-1")
 
 ## Lossless Guarantee
 
-All proposal sources (`Tier-1/Tier-2 Suffix`, `Online 3-Gram/2-Gram Target Bank`, `Counterfactual Sub/Ins/Del Spines`, and `Rolling Rejected-Tail Re-Anchor`) are **100% $\mathcal{H}_t$-measurable**: they depend strictly on committed history and target logits computed in *prior* passes. Neither `LLRSpeculator` nor `LLREagle3Speculator` modifies `RejectionSampler` verification math or target logits, guaranteeing token-for-token exactness at $T=0$ and exact target distribution preservation at $T>0$.
+All proposal sources (`Tier-1/Tier-2 Suffix`, `Online 3-Gram/2-Gram Target Bank`, `Counterfactual Sub/Ins/Del Spines`, and `Rolling Rejected-Tail Re-Anchor`) are **100% $\mathcal{H}_t$-measurable**: they depend strictly on committed history and target logits computed in *prior* passes. Neither `LLRSpeculator`, `LLREagle3Speculator`, nor `SGLang2DTreeLLRController` modifies target verification math or target logits, guaranteeing token-for-token exactness at $T=0$ and exact target distribution preservation at $T>0$.
