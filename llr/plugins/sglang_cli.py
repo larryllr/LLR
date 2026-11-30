@@ -61,7 +61,7 @@ def build_sglang_launch_args(argv: list[str]) -> tuple[argparse.Namespace, list[
     if not _has_flag("--speculative-eagle-topk"):
         defaults += ["--speculative-eagle-topk", "4"]
     if not _has_flag("--speculative-num-draft-tokens"):
-        defaults += ["--speculative-num-draft-tokens", "48"]
+        defaults += ["--speculative-num-draft-tokens", "32"]
     if not _has_flag("--disable-overlap-schedule"):
         # Required so SGLang instantiates EAGLEWorker (which exposes full 2D tree verify/harvest).
         defaults += ["--disable-overlap-schedule"]

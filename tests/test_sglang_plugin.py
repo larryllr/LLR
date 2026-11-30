@@ -237,14 +237,14 @@ def test_sglang_cli_default_flags_and_user_overrides() -> None:
     )
     assert llr_args.llr_max_fp_depth == 24
     assert "--speculative-algorithm" in fwd and "EAGLE3" in fwd
-    assert "--speculative-num-draft-tokens" in fwd and "48" in fwd
+    assert "--speculative-num-draft-tokens" in fwd and "32" in fwd
     assert "--disable-overlap-schedule" in fwd
 
     _, fwd2 = build_sglang_launch_args(
-        ["--model-path", "Qwen/Qwen3-8B", "--speculative-num-draft-tokens", "32"]
+        ["--model-path", "Qwen/Qwen3-8B", "--speculative-num-draft-tokens", "48"]
     )
     assert fwd2.count("--speculative-num-draft-tokens") == 1
-    assert "32" in fwd2
+    assert "48" in fwd2
 
 
 def test_sglang_2d_graft_alongside_eagle3_preserves_core_and_adds_suffix() -> None:
@@ -275,4 +275,90 @@ def test_sglang_2d_graft_alongside_eagle3_preserves_core_and_adds_suffix() -> No
     toks = set(int(x) for x in verify_in.draft_token.tolist())
     assert 901 in toks and 902 in toks  # EAGLE-3 core preserved!
     assert 502 in toks and 503 in toks and 504 in toks  # LLR suffix grafted alongside!
+    hook.uninstall()
+
+
+def test_sglang_v2_eagle_worker_v2_fastpath_and_verify_mask_inplace() -> None:
+    """Verify exact sglang==0.5.23 EAGLEWorkerV2 + VerifyMask in-place buffer protocol."""
+    D = 24
+    mask_buf = torch.zeros(1 * D * (64 + D), dtype=torch.bool)
+    verify_mask = SimpleNamespace(buffer=mask_buf, mode=0, fits=lambda bs: bs <= 1)
+
+    class _MockDraftWorkerV2:
+        def __init__(self) -> None:
+            self.speculative_num_steps = 5
+            self.speculative_num_draft_tokens = D
+            self.topk = 4
+            self.calls = 0
+
+        def draft(self, batch: Any, *, with_topology: bool = False) -> Any:
+            self.calls += 1
+            return SimpleNamespace(draft_token=torch.zeros(D, dtype=torch.long))
+
+    class _MockEagleWorkerV2:
+        def __init__(self) -> None:
+            self.speculative_num_steps = 5
+            self.speculative_num_draft_tokens = D
+            self.topk = 4
+            self.draft_worker = _MockDraftWorkerV2()
+            self.target_worker = SimpleNamespace(
+                model_runner=SimpleNamespace(
+                    attn_backend=SimpleNamespace(verify_mask=verify_mask)
+                )
+            )
+            self.cleared = 0
+
+        def _forward_prefill_batch(self, batch: Any) -> str:
+            return "prefill_ok"
+
+        def verify(self, batch: Any) -> Any:
+            # Accept 10 tokens (9 draft + 1 bonus) in compacted front layout
+            cand = batch.spec_info.draft_token.reshape(1, D)
+            pred = torch.zeros((1, D), dtype=torch.int32)
+            pred[0, :9] = cand[0, 1:10].to(torch.int32)
+            pred[0, 9] = 888
+            return SimpleNamespace(
+                accept_lens=torch.tensor([10], dtype=torch.int32),
+                next_token_ids=pred.reshape(-1),
+            )
+
+        def note_request_finished(self, *, rid: str, natural_stop: bool) -> None:
+            pass
+
+        def clear_cache_pool(self) -> None:
+            self.cleared += 1
+
+    worker_v2 = _MockEagleWorkerV2()
+    hook = install_sglang_llr_hook(worker_v2, max_fastpath_depth=20)
+    assert hook.controller is not None and hook.controller.is_v2
+
+    span = list(range(20, 40))
+    prompt = span + [70, 71, 20, 21, 22]
+    req = _MockReq("req-v2", prompt, [23])
+    worker_v2._forward_prefill_batch(SimpleNamespace(reqs=[req]))
+
+    batch = SimpleNamespace(
+        reqs=[req],
+        forward_mode=_MockForwardMode(idle=False),
+        sampling_info=SimpleNamespace(is_all_greedy=True),
+        has_grammar=False,
+        spec_info=SimpleNamespace(bonus_tokens=torch.tensor([23], dtype=torch.int32)),
+        seq_lens=torch.tensor([len(prompt)], dtype=torch.int32),
+        seq_lens_cpu=torch.tensor([len(prompt)], dtype=torch.int32),
+    )
+
+    vi = worker_v2.draft_worker.draft(batch)
+    assert worker_v2.draft_worker.calls == 0  # Full Fast-Path skipped EAGLE-3 V2!
+    assert vi.custom_mask is mask_buf  # In-place VerifyMask buffer preserved!
+    assert vi.spec_steps >= 12
+    assert int(vi.draft_token[0]) == 23 and int(vi.draft_token[1]) == 24
+
+    batch.spec_info = vi
+    worker_v2.verify(batch)
+    assert hook.controller.stats["harvested_steps"] == 1
+    assert hook.controller.stats["fast_path_full_skips"] == 1
+
+    worker_v2.note_request_finished(rid="req-v2", natural_stop=True)
+    worker_v2.clear_cache_pool()
+    assert worker_v2.cleared == 1
     hook.uninstall()
