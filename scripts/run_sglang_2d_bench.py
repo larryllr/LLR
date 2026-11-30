@@ -83,7 +83,6 @@ def _run_single_mode_worker(args: argparse.Namespace) -> int:
         "mem_fraction_static": args.mem_fraction_static,
         "disable_radix_cache": True,  # Fair cold-corpus comparison across repeated B sweeps
         "context_length": args.max_model_len,
-        "cuda_graph_max_bs": max(16, max(batch_sizes)),
         "attention_backend": args.attention_backend,
     }
     if mode == "sglang_ar":
