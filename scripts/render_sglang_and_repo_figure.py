@@ -53,6 +53,7 @@ def draw_online_poisson_panel(
     draw: ImageDraw.ImageDraw,
     box: tuple[int, int, int, int],
     poisson: dict,
+    poisson_univ: dict,
 ) -> None:
     x0, y0, x1, y1 = box
     draw.rounded_rectangle([x0, y0, x1, y1], radius=14, fill=(252, 253, 255), outline=(215, 222, 234), width=2)
@@ -83,7 +84,7 @@ def draw_online_poisson_panel(
     leg_row2 = [
         ("eagle3 (K=8)", c_e8),
         ("eagle3 (K=5)", c_e5),
-        ("LLR-E3 v3 (K=8, req-scoped)", c_v3),
+        ("Unified method='llr' (E3, req-sc.)", c_v3),
     ]
     for ri, row in enumerate([leg_row1, leg_row2]):
         lx = x0 + 22
@@ -106,16 +107,16 @@ def draw_online_poisson_panel(
     draw.line([(px0, py0), (px0, py1)], fill=(148, 163, 184), width=2)
 
     rates = [
-        ("2.0", "lambda = 2.0 req/s (moderate)", "peak 13-27 in-flight | v3 lowest E2E"),
-        ("4.0", "lambda = 4.0 req/s (saturated)", "peak 30-54 in-flight | client TTFT -63.7%"),
+        ("2.0", "lambda = 2.0 req/s (moderate)", "Unified LLR: 1.17x vs e3_8 | 1.07x vs e3_5"),
+        ("4.0", "lambda = 4.0 req/s (saturated)", "Unified LLR: 1.46x vs e3_8 | 1.11x vs e3_5"),
     ]
     modes = [
-        ("suffix_k8", c_sfx),
-        ("llr_shared_k8", c_llrs),
-        ("llr_isolated_k8", c_llri),
-        ("eagle3_k8", c_e8),
-        ("eagle3_k5", c_e5),
-        ("llr_eagle3_v3_k8", c_v3),
+        ("suffix_k8", poisson, c_sfx),
+        ("llr_shared_k8", poisson, c_llrs),
+        ("llr_isolated_k8", poisson, c_llri),
+        ("eagle3_k8", poisson_univ, c_e8),
+        ("eagle3_k5", poisson_univ, c_e5),
+        ("llr_universal_e3_k8", poisson_univ, c_v3),
     ]
     grp_w = pw / len(rates)
     bar_w = grp_w * 0.12
@@ -125,9 +126,10 @@ def draw_online_poisson_panel(
         cx = px0 + (gi + 0.5) * grp_w
         total_w = len(modes) * bar_w + (len(modes) - 1) * gap
         start_x = cx - total_w / 2.0
-        comp = poisson["comparisons"][rkey]
-        for mi, (m, col) in enumerate(modes):
-            d = poisson["results"][m][rkey]
+        comp_zd = poisson["comparisons"][rkey]
+        comp_un = poisson_univ["comparisons"][rkey]
+        for mi, (m, src, col) in enumerate(modes):
+            d = src["results"][m][rkey]
             val_s = d["e2e_mean_ms"] / 1000.0
             bx0 = start_x + mi * (bar_w + gap)
             bx1 = bx0 + bar_w
@@ -137,11 +139,11 @@ def draw_online_poisson_panel(
 
             bcx = (bx0 + bx1) / 2.0
             if m == "llr_shared_k8":
-                sp = comp["llr_shared_k8_vs_suffix_k8_e2e_speedup"]["ratio"]
+                sp = comp_zd["llr_shared_k8_vs_suffix_k8_e2e_speedup"]["ratio"]
                 _text_center(draw, bcx, by0 - 30, f"{sp:.2f}x", f_val, (6, 95, 70))
                 _text_center(draw, bcx, by0 - 16, f"{val_s:.1f}s", f_lbl2, (6, 95, 70))
-            elif m == "llr_eagle3_v3_k8":
-                sp = comp["llr_eagle3_v3_k8_vs_eagle3_k8_e2e_speedup"]["ratio"]
+            elif m == "llr_universal_e3_k8":
+                sp = comp_un["llr_universal_e3_k8_vs_eagle3_k8_e2e_speedup"]["ratio"]
                 _text_center(draw, bcx, by0 - 30, f"{sp:.2f}x", f_val, (4, 120, 87))
                 _text_center(draw, bcx, by0 - 16, f"{val_s:.1f}s", f_lbl2, (4, 120, 87))
             elif m == "llr_isolated_k8":
@@ -258,6 +260,7 @@ def draw_heldout_starlette_panel(
 
 def main() -> int:
     poisson = _load(REPO / "outputs_l4_paper/l4_vllm_online_poisson.json")
+    poisson_univ = _load(REPO / "outputs_l4_paper/l4_vllm_universal_poisson.json")
     hv = _load(REPO / "outputs_l4_paper/l4_vllm_heldout_starlette.json")
     hs = _load(REPO / "outputs_l4_paper/l4_sglang_heldout_starlette.json")
 
@@ -271,7 +274,7 @@ def main() -> int:
     box_a = (pad, pad, pad + pw, H - pad)
     box_b = (pad + pw + gap, pad, W - pad, H - pad)
 
-    draw_online_poisson_panel(draw, box_a, poisson)
+    draw_online_poisson_panel(draw, box_a, poisson, poisson_univ)
     draw_heldout_starlette_panel(draw, box_b, hv, hs)
 
     for dst in [REPO / "paper/llr_sglang_repo.png", REPO / "assets/llr_sglang_repo.png"]:

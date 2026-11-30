@@ -8,16 +8,19 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.1%2B-EE4C2C.svg)](https://pytorch.org/)
 [![Lossless](https://img.shields.io/badge/Distribution-Filtration--Exact_(Thm._1)-16a34a.svg)](#mathematical-losslessness)
-[![Tests](https://img.shields.io/badge/Tests-62%2F62_PyTest_%2B_16%2F16_Basalt%2FStrata_C%2B%2B20%2FCUDA-2563eb.svg)](#mathematical-losslessness)
-[![vLLM](https://img.shields.io/badge/vLLM_V1_Plugin-method%3D%22llr%22_%2F_%22llr__eagle3%22_(Zero--Patch)-059669.svg)](#1-one-click-third-party-vllm-v1-plugin--sglang-2d-tree-cli-zero-patches)
-[![SGLang](https://img.shields.io/badge/SGLang_2D--Tree-llr--sglang--serve_(Zero--Patch)-0284c7.svg)](#1-one-click-third-party-vllm-v1-plugin--sglang-2d-tree-cli-zero-patches)
+[![Tests](https://img.shields.io/badge/Tests-66%2F66_PyTest_%2B_16%2F16_Basalt%2FStrata_C%2B%2B20%2FCUDA-2563eb.svg)](#mathematical-losslessness)
+[![vLLM](https://img.shields.io/badge/vLLM_V1_Plugin-Universal_method%3D%22llr%22_(Zero--Patch)-059669.svg)](#1-one-click-universal-vllm-v1-plugin-methodllr--sglang-2d-tree-cli-zero-patches)
+[![SGLang](https://img.shields.io/badge/SGLang_2D--Tree-llr--sglang--serve_(Zero--Patch)-0284c7.svg)](#1-one-click-universal-vllm-v1-plugin-methodllr--sglang-2d-tree-cli-zero-patches)
 
 </div>
 
-**LLR (Lossless Logit Regrafting)** is a pure inference-time, **zero-retraining**, **multi-round filtration-exact** speculative decoding framework that stacks orthogonally on top of **any** drafter — including a **one-click, zero-patch vLLM V1 GPU plugin (`method="llr"` & `"llr_eagle3"` v3)**, a **one-click, zero-patch SGLang 2D-Tree launcher (`llr-sglang-serve` on `sglang==0.5.23` `EAGLEWorkerV2`)**, standalone small draft models (`Qwen2.5-0.5B`), or **zero-draft model-free decoding (0 GB extra VRAM)** — across both pure Transformers (**1.7B–32B**: Qwen3, Llama-3.1, Qwen2.5) and Blackwell SM120 dense hybrid linear-attention models (**`Qwen3.8-27B`** Basalt C++20/CUDA NVFP4).
+**LLR (Lossless Logit Regrafting)** is a pure inference-time, **zero-retraining**, **multi-round filtration-exact** speculative decoding framework that stacks orthogonally on top of **any** drafter — including **ONE single universal, zero-patch vLLM V1 GPU plugin (`method="llr"`, auto-dispatching across Zero-Draft, EAGLE-3/EAGLE, DFlash/DSpark, MTP, and any standalone draft LLM)**, a **one-click, zero-patch SGLang 2D-Tree launcher (`llr-sglang-serve` on `sglang==0.5.23` `EAGLEWorkerV2`)**, standalone small draft models (`Qwen2.5-0.5B`), or **zero-draft model-free decoding (0 GB extra VRAM)** — across both pure Transformers (**1.7B–32B**: Qwen3, Llama-3.1, Qwen2.5) and Blackwell SM120 dense hybrid linear-attention models (**`Qwen3.8-27B`** Basalt C++20/CUDA NVFP4).
 
 <p align="center">
   <img src="assets/llr_l4_hero.png" alt="LLR 6-Scale Real-GPU Benchmark Suite" width="100%" />
+</p>
+<p align="center">
+  <img src="assets/llr_token_recycling_h2h.png" alt="Controlled Same-Engine Head-to-Head vs. Token Recycling (ACL 2025)" width="100%" />
 </p>
 <p align="center">
   <img src="assets/llr_mechanics_scaling.png" alt="LLR SM120 Memory Bound, Long-Context Scaling & Temperature Sweep" width="100%" />
@@ -26,17 +29,24 @@
   <img src="assets/llr_vllm_local.png" alt="LLR Stock vLLM 0.34.0 Continuous Batching (B=1..16) & Cross-Platform RTX 4080 12 GiB Evaluation" width="100%" />
 </p>
 <p align="center">
-  <img src="assets/llr_sglang_repo.png" alt="LLR One-Click SGLang 2D-Tree LLR & Workspace Repo-Corpus Acceleration on NVIDIA L4" width="100%" />
+  <img src="assets/llr_sglang_repo.png" alt="LLR Live Online Poisson Serving & Held-Out Starlette Attribution on NVIDIA L4" width="100%" />
 </p>
 
 ---
 
 ## Key Highlights (All Real-GPU Measured & Lossless Audited)
 
-- **One-Click Third-Party vLLM V1 General Plugin (`method="llr"` v2 & `"llr_eagle3"` v3) & Zero-Patch SGLang 2D-Tree CLI (`llr-sglang-serve`)**:
-  - **vLLM V1 (`vllm>=0.34.0`, zero patches)**:
-    - **No-Draft-Model `method="llr"` v2 (`~4 MiB` GPU Triton state; Offline Waves + Single-Trace Online Poisson)**: outperforms **BOTH** stock vLLM `AR` AND built-in GPU `suffix` across **all 8/8 `(GPU, Batch)` offline-wave cells** ($B \in \{1,4,8,16\}$, cold-corpus reset per `B`, every 95% CI `> 1.000×`): **L4 `Qwen3-8B` BF16** `+7.2%` to **`+11.4%`** over `suffix` (`1.99×` to `1.14×` AR, `-10.2%` P95 at `B=16` where `ngram` crashes to `0.85×`); **RTX 4080 `Qwen3-1.7B` BF16** `+5.2%` to **`+7.5%`** over `suffix` (`206.9 → 1,447.3 tok/s`, **`32/32` vs `suffix`** / `26/32` vs `AR` at `B=1,4`). On a **single-trace live online Poisson HTTP/SSE sequence** (`vllm serve`, 64 reqs, `l4_vllm_online_poisson.json`), `llr_shared_k8` achieves **`1.116×`** ($\lambda{=}2.0$; 4-req block CI `[0.980, 1.207]` crossing 1.0, whole-run tok/s `264.8 → 245.8`) and **`1.186×`** ($\lambda{=}4.0$; 4-req block CI `[1.159, 1.222]`, **`-63.7%` client TTFT P50**, `+12.1%` sustained tok/s) mean E2E speedups over `suffix_k8` (while request-scoped `llr_isolated_k8` explicitly quantifies the `0.545×–0.671×` cost of disabling cross-request sharing).
-    - **Neural Hybrid `method="llr_eagle3"` v3 (`l4_vllm_eagle3_v3.json` & `l4_vllm_online_poisson.json`)**: combines algorithmic Fast-Path + 4-step graph + mid-chain extension (`+17.6% / +5.0% / +10.3%` in BF16) with automatic SM89 FP8 draft quantization on an untouched BF16 target (`+5.5% / +7.3% / +5.7%` marginal), accelerating cold L4 `eagle3` (`K=8`) by **`+24.1%`** at `B=1` (`37.1 → 46.0 tok/s`, CI `[+16.3%, +34.3%]`, `+20.7%` vs `K=5`, `32/32` exact parity, wins 4/4 domains; JSON `92.2 tok/s = 2.01×` at `K=16`), **`+12.7%`** at `B=4` (`-22.4%` P95; `+6.6% [-0.6%, +13.2%]` vs `K=5`), and **`+16.7%`** at `B=8` (`+13.4%` vs `K=5`; median TTFT `+52 ms` at `B=4,8`). In live Poisson serving with request-scoped caching (`VLLM_LLR_TENANT_ISOLATION=1`), `llr_eagle3_v3_k8` beats `eagle3_k8` at both rates (**`1.136×` / `1.127×`**, `-73.9%` client TTFT P95 at $\lambda{=}4.0$) and achieves the **lowest E2E latency** of all 6 modes at $\lambda{=}2.0$ (**`1.044×`** vs `eagle3_k5`), whereas tuned `eagle3_k5` wins heavy saturation ($\lambda{=}4.0$).
+- **ONE Single Universal Zero-Patch vLLM V1 Plugin (`method="llr"`) & SGLang 2D-Tree CLI (`llr-sglang-serve`)**:
+  - **vLLM V1 (`vllm>=0.34.0`, zero patches — ONE method name `method="llr"` auto-dispatches everywhere!)**:
+    - **No-Draft-Model (`{"method": "llr", "num_speculative_tokens": 8}`, `~4 MiB` GPU Triton state)**: outperforms **BOTH** stock vLLM `AR` AND built-in GPU `suffix` across **all 8/8 `(GPU, Batch)` offline-wave cells** ($B \in \{1,4,8,16\}$, cold-corpus reset per `B`, every 95% CI `> 1.000×`): **L4 `Qwen3-8B` BF16** `+7.2%` to **`+11.4%`** over `suffix` (`1.99×` to `1.14×` AR, `-10.2%` P95 at `B=16` where `ngram` drops to `0.85×`); **RTX 4080 `Qwen3-1.7B` BF16** `+5.2%` to **`+7.5%`** over `suffix` (`206.9 → 1,447.3 tok/s`, **`32/32` vs `suffix`**). In live online Poisson serving (`vllm serve`, 64 reqs, `l4_vllm_online_poisson.json`), `llr_shared_k8` achieves **`1.116×`** ($\lambda{=}2.0$, block CI `[0.980, 1.207]`) and **`1.186×`** ($\lambda{=}4.0$, block CI `[1.159, 1.222]`, **`-63.7%` client TTFT P50**, `+12.1%` sustained tok/s) over `suffix_k8`.
+    - **Auto-Dispatched Neural EAGLE-3 (`{"method": "llr", "model": "Tengyunw/qwen3_8b_eagle3", "num_speculative_tokens": 8}` — SM89 FP8 draft + Zero-Sync Prefill + Uniform-Batch Dynamic `K` `[(1,8,8),(9,16,5),(17,1024,4)]`)**:
+      - **Offline Waves (`l4_vllm_universal_offline.json`)**: accelerates cold L4 `eagle3_k8` by **`+23.6%`** at `B=1` (`37.1 → 45.8 tok/s`, **`32/32` exact parity**, TTFT `-23.4 ms`), **`+12.5%`** at `B=4` (`E2E P95 -18.6%`), and **`+16.3%`** at `B=8` (`164.1 → 190.8 tok/s`) while flipping old v3's `+52 ms` `B=8` TTFT stall into a **`-33.1 ms` speedup** (`363.8 → 330.7 ms`).
+      - **Live Online Poisson HTTP/SSE Sweep (`l4_vllm_universal_poisson.json`, request-scoped `VLLM_LLR_TENANT_ISOLATION=1`)**: **beats BOTH `eagle3_k8` AND tuned `eagle3_k5` across EVERY metric at BOTH rates** with zero manual `K` tuning: at $\lambda{=}2.0\,\text{req/s}$, **`1.174×`** vs `eagle3_k8` (4-req block CI `[1.154, 1.194]`) and **`1.068×`** vs `eagle3_k5` (block CI `[1.055, 1.084]`, E2E `5.04 / 6.27 s`); at saturated $\lambda{=}4.0\,\text{req/s}$, **`1.462×`** vs `eagle3_k8` (block CI `[1.372, 1.548]`, **`-80.0%` P95 TTFT**) and **`1.111×`** vs tuned `eagle3_k5` (block CI `[1.065, 1.153]`, E2E P95 `9.69 → 8.08 s`, **`420.7 tok/s`** sustained).
+    - **Auto-Dispatched DFlash / DSpark / MTP / Standalone Draft LLMs (`l4_vllm_universal_dflash.json`)**: passing `{"method": "llr", "model": "z-lab/Qwen3-4B-DFlash-b16"}` auto-detects DFlash, auto-infers `K=15`, preserves `FULL_DECODE_ONLY` CUDA graphs and **`27/32` AR parity** (vs stock DFlash `26/32`), hits **`0.991×` statistical parity at cold `B=8`** (`563.8` vs `568.8 tok/s`; transparently disclosing `-14.9% / -7.5%` cold-scan overhead at `B=1,4` on fast 4B models), and rockets to **`1.725×` (`590.5 tok/s`, `6.16×` AR)** at warm `B=4` and **`1.518×` (`878.7 tok/s`, `4.68×` AR)** at warm `B=8`!
+- **Controlled Head-to-Head vs. Faithful Token Recycling (ACL 2025) (`outputs_l4_paper/l4_token_recycling_head2head.json`, 10,000-resample paired bootstrap CIs)**:
+  - Under the **identical engine (`LLREngine` + Triton GQA CUDA Graphs), identical single fixed bucket, and identical suffix setting** across 3 suites on NVIDIA L4 BF16:
+    - **Wide Zero-Draft (`B=32`, 0 GB draft VRAM)**: faithful $|V|\times 8$ Token Recycling beats sparse single-branch `RegraftOnly`, `BankOnly`, and `Regraft+Bank` standalone by filling all 32 slots (`32.40` vs `29.38` Qwen3; `29.92` vs `27.70` Llama-3.1); **however, composing `TR + 3-Way Regraft` wins ALL 4/4 settings with strictly positive 95% CIs**: **`Qwen3-8B` Suffix ON `+6.74%`** (`[+4.21%, +9.37%]`, `34.58 tok/s = 2.19× AR`, `27/32` wins, LowRep **`+7.88%`**) and **Suffix OFF `+7.87%`** (`[+5.37%, +10.36%]`, `28/32`, LowRep **`+10.94%`**); **`Llama-3.1-8B` Suffix ON `+4.36%`** (`[+1.15%, +7.45%]`, LowRep **`+5.80%`**) and **Suffix OFF `+6.39%`** (`[+4.54%, +8.28%]`, `21/24`, LowRep **`+8.64%`**).
+    - **Tight-Budget 1D EAGLE-3 Chain (`B=16`, Suffix OFF, `~10` spare slots)**: transparently exposes the slot-allocation boundary where unpruned 3-way spines slightly crowd out depth-1 TR branches (`40.98` vs `41.68 tok/s`, `-1.67% [-2.87%, -0.43%]`).
   - **SGLang 2D-Tree LLR (`llr-sglang-serve` on unmodified `sglang==0.5.23` `EAGLEWorkerV2`, `D=32`, zero patches)**:
     - **Cold-Corpus 32-Prompt Suite (`l4_sglang_2d_tree_bench.json`)**: Zero-Draft depth-24 2D Suffix Fast-Path + zero-sync novel passthrough + high-signal 2D grafting lifts stock SGLang 2D EAGLE-3 to **`50.2 tok/s` (`3.01×` AR, `+19.9%` `[+9.6%, +35.1%]` vs `e3`, JSON `94.1 tok/s = 2.12×`, Code-Edit `57.2 tok/s = +58.5%`)** at `B=1`, with positive point estimates (crossing-zero CIs) at `B=4` (`115.0`, `+1.6%`) and `B=8` (`174.2`, `+5.8%` / `+6.9%` vs overlap).
   - **Held-Out Third-Party `starlette 1.10.0` Attribution & AST Structural Check (`l4_vllm_heldout_starlette.json` & `l4_sglang_heldout_starlette.json`)**:
@@ -99,21 +109,31 @@ pip install -e ".[dev,bench]"
 
 > **Note on Consumer 12 GiB GPUs & Platform Support (Verified on Physical RTX 4080 Laptop 12 GiB):** On **Linux / WSL2** with Triton (`triton>=3.0`), you can use EITHER the **third-party vLLM V1 plugin** (`method="llr"`, `206.9 → 1,447.3 tok/s` across offline waves `B=1..16` on `Qwen3-1.7B`) OR our standalone **Triton Split-K W4A16 INT4 (`--quant int4`)** engine (`Qwen3-8B` + `EAGLE-3` fits in **`5.09 → 6.19 GiB` alloc** with `>4.5 GiB` headroom, reaching **`125.54 tok/s`** short / **`162.51 tok/s`** edit / **`342.4 tok/s`** peak JSON!). On **native Windows** without Triton (`triton=False`), use **`--quant fp8`** (native cuBLASLt `torch._scaled_mm`, `8.27 → 9.39 GiB` alloc, `11.95 GiB` peak host RSS), reaching **`77.61 tok/s`** (`3.39×` AR, `+27.1%` vs E3-Tree; **`100.82 tok/s`** edit/struct). `llr-serve` supports **UTF-8 multi-byte-safe OpenAI SSE streaming (`"stream": true`)**, **per-tenant corpus isolation (`X-LLR-Tenant`)**, and **bounded global FIFO corpus eviction**.
 
-### 1. One-Click Third-Party vLLM V1 Plugin & SGLang 2D-Tree CLI (Zero Patches)
+### 1. One-Click Universal vLLM V1 Plugin (`method="llr"`) & SGLang 2D-Tree CLI (Zero Patches)
 
 ```bash
 # Works on stock vLLM >= 0.34.0 AND stock SGLang >= 0.5.10 / 0.5.23+ with ZERO source patches:
 pip install -e .
 
-# Option A — vLLM V1 No-Draft-Model GPU LLR (~4 MiB Triton state, works on ANY LLM):
+# ONE single universal method name ("llr") auto-dispatches across ALL vLLM V1 drafter families:
+
+# 1) Zero-Extra-VRAM GPU LLR (~4 MiB Triton state, works on ANY LLM):
 vllm serve Qwen/Qwen3-8B \
     --speculative-config '{"method": "llr", "num_speculative_tokens": 8}'
 
-# Option B — vLLM V1 Neural EAGLE-3 + LLR v3 (auto SM89 FP8 draft, +24.1% cold / 3.73x repo):
+# 2) EAGLE-3 / EAGLE + GPU LLR (auto SM89 FP8 draft + Zero-Sync Prefill + Uniform Dynamic K):
 vllm serve Qwen/Qwen3-8B \
-    --speculative-config '{"method": "llr_eagle3", "model": "Tengyunw/qwen3_8b_eagle3", "num_speculative_tokens": 8}'
+    --speculative-config '{"method": "llr", "model": "Tengyunw/qwen3_8b_eagle3", "num_speculative_tokens": 8}'
 
-# Option C — SGLang 2D-Tree LLR (EAGLEWorkerV2 D=32, 50.2 tok/s cold / 132.3 tok/s = 4.13x repo):
+# 3) DFlash / DSpark Parallel Block-Diffusion + GPU LLR (auto-infers K=block_size-1):
+vllm serve Qwen/Qwen3-4B \
+    --speculative-config '{"method": "llr", "model": "z-lab/Qwen3-4B-DFlash-b16"}'
+
+# 4) Built-in MTP or ANY Standalone Small Draft LLM + GPU LLR:
+vllm serve Qwen/Qwen2.5-7B-Instruct \
+    --speculative-config '{"method": "llr", "model": "Qwen/Qwen2.5-0.5B-Instruct", "num_speculative_tokens": 8}'
+
+# 5) SGLang 2D-Tree LLR (EAGLEWorkerV2 D=32, 50.2 tok/s cold / 118.9 tok/s = 3.30x held-out starlette):
 llr-sglang-serve \
     --model-path Qwen/Qwen3-8B \
     --speculative-draft-model-path Tengyunw/qwen3_8b_eagle3 \

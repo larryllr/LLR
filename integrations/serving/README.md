@@ -1,35 +1,43 @@
-# Production Serving Integrations: Third-Party vLLM V1 Plugin & Zero-Patch SGLang 2D-Tree CLI
+# Production Serving Integrations: Universal vLLM V1 Plugin (`method="llr"`) & Zero-Patch SGLang 2D-Tree CLI
 
 LLR ships **two zero-patch, one-click third-party production serving integrations** with zero source forks:
-1. **One-Click Third-Party vLLM V1 General Plugin (`method="llr"` & `method="llr_eagle3"` v3)**: Auto-discovered by stock `vllm>=0.34.0` via `vllm.general_plugins` (`~4 MiB` GPU Triton state, no separate draft model for `llr`, automatic SM89 FP8 draft quantization for `llr_eagle3`, zero host sync on the core `LLRSpeculator` Triton path and single-scalar `.item()` Fast-Path check on `LLREagle3Speculator`). Best high-concurrency scaling (`B = 4, 8, 16`)!
+1. **ONE Single Universal vLLM V1 General Plugin (`method="llr"`)**: Auto-discovered by stock `vllm>=0.34.0` via `vllm.general_plugins` (`method="llr_eagle3"` kept as a backwards-compatible alias). Automatically dispatches by `spec.model` across **Zero-Draft** (`~4 MiB` GPU Triton state), **EAGLE-3 / EAGLE** (auto SM89 FP8 draft + Zero-Sync Prefill + Uniform-Batch Dynamic `K`), **DFlash / DSpark** (auto-infers `K = block_size - 1`, zero-truncation parallel overlay), **MTP / MultiModuleMTP**, and **any Standalone Small Draft LLM**!
 2. **One-Click Zero-Patch SGLang 2D-Tree LLR (`llr-sglang-serve`)**: Attaches directly onto unmodified `sglang>=0.5.10` / `0.5.23+` `EAGLEWorkerV2` (full CUDA-graphed 2D tree width `D = 32`, Zero-Draft 2D Suffix Fast-Path up to depth 24, zero-sync novel passthrough, high-signal 2D multi-source grafting; falls back cleanly to stock `EAGLEWorkerV2` on stochastic `T>0` or grammar batches). Highest single-stream `B = 1` speed (**`50.2 tok/s` cold**, **`118.9 tok/s` / `3.30×`** held-out `starlette`!)
 
 ---
 
-## Quickstart 1: One-Click Third-Party vLLM V1 Plugin (Zero Patches, `~4 MiB` GPU State)
+## Quickstart 1: One-Click Universal vLLM V1 Plugin (`method="llr"`, Zero Patches)
 
 Install `llr-spec` into your vLLM environment — **no vLLM source patches required**:
 
 ```bash
-pip install -e .  # registers `method="llr"` & `method="llr_eagle3"` via vllm.general_plugins
+pip install -e .  # registers universal `method="llr"` via vllm.general_plugins
 ```
 
 ### CLI (`vllm serve`)
 
 ```bash
-# 1. No-Draft-Model GPU LLR (~4 MiB Triton state; works on ANY model: Qwen3, Llama-3, DeepSeek, Gemma, ...):
+# 1. Zero-Extra-VRAM GPU LLR (~4 MiB Triton state; works on ANY model):
 vllm serve Qwen/Qwen3-8B \
     --speculative-config '{"method": "llr", "num_speculative_tokens": 8}'
 
-# 2. Neural EAGLE-3 + LLR v3 GPU Hybrid (auto SM89 FP8 draft + Zero-Decode Fast-Path + Mid-Chain):
+# 2. EAGLE-3 / EAGLE + GPU LLR (auto SM89 FP8 + Zero-Sync Prefill + Uniform Dynamic K):
 vllm serve Qwen/Qwen3-8B \
-    --speculative-config '{"method": "llr_eagle3", "model": "Tengyunw/qwen3_8b_eagle3", "num_speculative_tokens": 8}'
+    --speculative-config '{"method": "llr", "model": "Tengyunw/qwen3_8b_eagle3", "num_speculative_tokens": 8}'
 
-# 3. Workspace / Repo-Corpus Mode (index your codebase in ~0.5s for 2.88x-3.73x speedups!):
+# 3. DFlash / DSpark Block-Diffusion + GPU LLR (auto-infers K=15 for b16):
+vllm serve Qwen/Qwen3-4B \
+    --speculative-config '{"method": "llr", "model": "z-lab/Qwen3-4B-DFlash-b16"}'
+
+# 4. Built-in MTP or Any Standalone Small Draft LLM + GPU LLR:
+vllm serve Qwen/Qwen2.5-7B-Instruct \
+    --speculative-config '{"method": "llr", "model": "Qwen/Qwen2.5-0.5B-Instruct", "num_speculative_tokens": 8}'
+
+# 5. Workspace / Repo-Corpus Mode (index your codebase in ~0.3s for 3.3x-4.7x speedups!):
 llr-index-repo --repo /path/to/repo --model Qwen/Qwen3-8B --out repo.llr.json
 VLLM_LLR_CORPUS_PATH=repo.llr.json \
 vllm serve Qwen/Qwen3-8B \
-    --speculative-config '{"method": "llr_eagle3", "model": "Tengyunw/qwen3_8b_eagle3", "num_speculative_tokens": 16}'
+    --speculative-config '{"method": "llr", "model": "Tengyunw/qwen3_8b_eagle3", "num_speculative_tokens": 16}'
 ```
 
 ### Python (`vllm.LLM`)
@@ -40,8 +48,8 @@ from vllm import LLM, SamplingParams
 llm = LLM(
     model="Qwen/Qwen3-8B",
     speculative_config={
-        "method": "llr_eagle3",
-        "model": "Tengyunw/qwen3_8b_eagle3",
+        "method": "llr",
+        "model": "Tengyunw/qwen3_8b_eagle3",  # omit for Zero-Draft, or pass DFlash / MTP / small draft LLM!
         "num_speculative_tokens": 8,
         # Optional: "speculator_options": {"corpus_path": "repo.llr.json", "tenant_isolation": False}
     },
@@ -118,16 +126,25 @@ All offline cold-corpus benchmarks use 32 balanced prompts across 4 domains (Cod
 | **`B = 8`** | `666.7 tok/s` | `628.4 tok/s` | `780.0 tok/s` (`τ=1.89`) | **`820.4 tok/s` (`τ=2.04`)** | **`1.235×`** `[1.21, 1.28]` | **`+5.2%`** `[+1.0%, +8.7%]` | `1433 → 1349 ms` (`-5.9%`) |
 | **`B = 16`** | `1256.6 tok/s` | `1063.5 tok/s` (`0.85×`) | `1353.6 tok/s` (`τ=1.88`) | **`1447.3 tok/s` (`τ=2.03`)** | **`1.152×`** `[1.14, 1.17]` | **`+6.9%`** `[+6.1%, +7.8%]` | `1623 → 1529 ms` (`-5.8%`) |
 
-### 2. Stock `vllm==0.34.0` Neural Hybrid `method="llr_eagle3"` v3 — SM89 FP8 Draft (`outputs_l4_paper/l4_vllm_eagle3_v3.json`)
+### 2. Stock `vllm==0.34.0` Unified `method="llr"` — Auto EAGLE-3 (`l4_vllm_universal_offline.json`) & Live BF16 DFlash (`l4_vllm_universal_dflash.json`)
 
-`Qwen/Qwen3-8B` BF16 (100% untouched target) + `Tengyunw/qwen3_8b_eagle3` (algorithmic Fast-Path/4-step/mid-chain `+17.6% / +5.0% / +10.3%` in BF16 + online SM89 FP8 draft quantization `+5.5% / +7.3% / +5.7%` marginal; median TTFT `-27.3 ms` at `B=1` and `+51.6 / +52.0 ms` at `B=4, 8`):
+**EAGLE-3 Auto-Dispatch** (`Qwen/Qwen3-8B` BF16 + `Tengyunw/qwen3_8b_eagle3`, SM89 FP8 draft + Zero-Sync Prefill + Uniform Dynamic `K`; flips old v3's `+52 ms` `B=8` TTFT stall into **`-33.1 ms`**, `32/32` exact parity at `B=1`):
 
-| Concurrency | Stock `eagle3` (`K=8`) | Tuned `eagle3` (`K=5`) | BF16-Draft `llr_e3` | **One-Click `llr_eagle3` v3 (FP8)** | vs `eagle3` (`K=8`, 95% CI) | E2E P95 (`e3_8 → v3`) |
+| Concurrency | Stock `eagle3` (`K=8`) | Tuned `eagle3` (`K=5`) | **Unified `method="llr"`** | TTFT P50 (`e3_8 → LLR`) | vs `eagle3` (`K=8`, 95% CI) | E2E P95 (`e3_8 → LLR`) |
 |---|---:|---:|---:|---:|---:|---:|
-| **`B = 1` (`K=8`)** | `37.1 tok/s` | `38.1 tok/s` | `43.6 tok/s` | **`46.0 tok/s`** (`32/32` exact!) | **`+24.1%`** `[+16.3%, +34.3%]` (**4/4 dom.**; **`+20.7%`** `[+12.9%, +30.8%]` vs `K=5`) | `5594 → 4739 ms` (`-15.3%`) |
-| **`B = 1` (`K=16`)** | `37.1 tok/s` | `38.1 tok/s` | — | **`44.1 tok/s`** (`25/32` parity; **`92.2` JSON = `2.01×`**) | **`+19.0%`** `[+9.8%, +32.5%]` | `5594 → 5229 ms` (`-6.5%`) |
-| **`B = 4` (`K=8`)** | `90.9 tok/s` | `96.1 tok/s` | `95.5 tok/s` | **`102.4 tok/s`** (`29/32` parity) | **`+12.7%`** `[+3.6%, +20.7%]` (`+6.6% [-0.6%, +13.2%]` vs `K=5`) | `7080 → 5492 ms` (`-22.4%`) |
-| **`B = 8` (`K=8`)** | `163.8 tok/s` | `168.4 tok/s` | `180.7 tok/s` | **`191.0 tok/s`** | **`+16.7%`** `[+11.6%, +20.0%]` (`+13.4% [+11.8%, +15.6%]` vs `K=5`) | `6448 → 5765 ms` (`-10.6%`) |
+| **`B = 1` (`K=8`)** | `37.1 tok/s` | `38.1 tok/s` | **`45.8 tok/s`** (`τ=3.40`, `32/32` exact!) | `176.9 → 153.5 ms` (**`-23.4 ms`**) | **`+23.6%`** `[+16.4%, +32.8%]` | `5589 → 4720 ms` (`-15.5%`) |
+| **`B = 4` (`K=8`)** | `90.9 tok/s` | `96.1 tok/s` | **`102.2 tok/s`** (`τ=3.41`, `26/32` parity) | `262.8 → 323.7 ms` (`+60.9 ms`) | **`+12.5%`** `[+3.7%, +20.3%]` | `7077 → 5759 ms` (`-18.6%`) |
+| **`B = 8` (`K=8`)** | `164.1 tok/s` | `168.4 tok/s` | **`190.8 tok/s`** (`τ=3.40`) | `363.8 → 330.7 ms` (**`-33.1 ms`**) | **`+16.3%`** `[+10.2%, +21.1%]` | `6439 → 5847 ms` (`-9.2%`) |
+
+**Live BF16 DFlash Auto-Dispatch** (`Qwen/Qwen3-4B` BF16 + `z-lab/Qwen3-4B-DFlash-b16`, `{"method": "llr", "model": "z-lab/Qwen3-4B-DFlash-b16"}` auto-infers `K=15`, `27/32` AR parity vs stock DFlash `26/32`):
+
+| Mode / Concurrency | Stock `AR` | Stock `dflash` (`K=15`) | **Unified `method="llr"` (auto `llr_dflash`)** | vs `AR` | vs `dflash` (95% CI) |
+|---|---:|---:|---:|---:|---|
+| **`B = 1` (cold)** | `30.2 tok/s` | `155.1 tok/s` | `132.0 tok/s` (`27/32` AR parity) | `4.38×` | `0.851×` `[0.806, 0.888]` (4B cold scan) |
+| **`B = 4` (cold)** | `95.9 tok/s` | `342.7 tok/s` | `317.1 tok/s` | `3.30×` | `0.925×` `[0.847, 1.005]` |
+| **`B = 8` (cold)** | `187.8 tok/s` | `568.8 tok/s` | **`563.8 tok/s`** | `3.00×` | **`0.991×`** `[0.959, 1.012]` (parity) |
+| **`B = 4` (warm)** | `95.9 tok/s` | `342.4 tok/s` | **`590.5 tok/s`** | **`6.16×`** | **`1.725×`** `[1.412, 2.212]` (**`+72.5%`**) |
+| **`B = 8` (warm)** | `187.8 tok/s` | `579.0 tok/s` | **`878.7 tok/s`** | **`4.68×`** | **`1.518×`** `[1.129, 2.197]` (**`+51.8%`**) |
 
 ### 3. Stock `sglang==0.5.23` (`EAGLEWorkerV2`, `D = 32`) One-Click 2D-Tree LLR (`outputs_l4_paper/l4_sglang_2d_tree_bench.json`)
 
@@ -137,22 +154,22 @@ All offline cold-corpus benchmarks use 32 balanced prompts across 4 domains (Cod
 | **`B = 4`** | `50.7 tok/s` | `114.8 tok/s` (`τ=3.83`) | `113.3 tok/s` (`τ=3.83`) | **`115.0 tok/s`** (`τ=4.68`, `2.27×` AR, `27/32` AR & E3) | `+1.6% [-2.9%, +6.3%]` (`+0.2% [-3.6%, +4.5%]` vs Ov.) | `4985 → 4721 ms` (`-5.3%`) |
 | **`B = 8`** | `99.8 tok/s` | `162.9 tok/s` (`τ=3.85`) | `164.7 tok/s` (`τ=3.85`) | **`174.2 tok/s`** (`τ=4.60`, `1.75×` AR) | `+5.8% [-3.9%, +14.5%]` (`+6.9% [-2.2%, +14.4%]` vs Ov.) | `6353 → 6259 ms` (`-1.5%`) |
 
-### 4. Single-Trace Live Online Poisson HTTP/SSE (`vllm serve`, `outputs_l4_paper/l4_vllm_online_poisson.json`)
+### 4. Single-Trace Live Online Poisson HTTP/SSE (`vllm serve`, `l4_vllm_online_poisson.json` & `l4_vllm_universal_poisson.json`)
 
 64 streaming SSE requests (32 prompts repeated twice; all modes hit the 160-token cap) arriving under one controlled Poisson sequence per rate ($\lambda \in \{2.0, 4.0\}\,\text{req/s}$, prefix cache disabled, fresh `vllm serve` restarted per `(mode, rate)`). *Client In-Flight* is peak client-side in-flight requests (`max_num_seqs=32` on server); *Client TTFT* measures time to first SSE chunk (network + queueing + prefill); `req-sc.` = request-scoped cache isolation (`VLLM_LLR_TENANT_ISOLATION=1`).
 
 | Rate $\lambda$ | Mode | Client In-Flight | Sustained `tok/s` | Client TTFT P50 / P95 | TPOT P50 | E2E P50 / P95 | Paired E2E Speedup (Point / 4-Req Block CI) |
 |---|---|---:|---:|---:|---:|---:|---|
 | `2.0 req/s` | `suffix_k8` (shared) | 24 | **`264.8`** | `249 / 366 ms` | `39.6 ms` | `6.57 / 13.22 s` | baseline (no-draft) |
-| `2.0 req/s` | **`llr_shared_k8`** | 20 | `245.8` | **`239 / 319 ms`** | `40.0 ms` | `6.61 / 10.71 s` | `1.116×` `[1.037, 1.185]` (blk `[0.980, 1.207]`) |
+| `2.0 req/s` | **`llr_shared_k8`** | 20 | `245.8` | `239 / 319 ms` | `40.0 ms` | `6.61 / 10.71 s` | `1.116×` `[1.037, 1.185]` (blk `[0.980, 1.207]`) |
 | `2.0 req/s` | `llr_isolated_k8` (req-sc.) | 27 | `217.1` | `303 / 392 ms` | `80.1 ms` | `13.08 / 15.40 s` | `0.545×` `[0.457, 0.636]` (sharing-off cost) |
-| `2.0 req/s` | `eagle3_k8` / `eagle3_k5` | 14 / 13 | `242.4 / 245.0` | `282 / 244 ms` | `35.6 / 32.2 ms` | `5.96 / 5.36 s` | neural baselines |
-| `2.0 req/s` | **`llr_eagle3_v3_k8` (req-sc.)** | **13** | `248.1` | **`233 / 300 ms`** | **`31.1 ms`** | **`5.17 / 6.31 s`** | **`1.136×`** (blk `[1.114, 1.160]`) vs `e3_8`; **`1.044×`** (blk `[1.025, 1.066]`) vs `e3_5` |
+| `2.0 req/s` | `eagle3_k8` / `eagle3_k5` | 16 / 13 | `242.4 / 245.4` | `293 / 250 ms` | `36.1 / 32.3 ms` | `6.04 / 5.38 s` | neural baselines |
+| `2.0 req/s` | **Unified `method="llr"` (E3, req-sc.)** | **13** | `247.8` | **`236 / 289 ms`** | **`30.1 ms`** | **`5.04 / 6.27 s`** | **`1.174×`** (blk `[1.154, 1.194]`) vs `e3_8`; **`1.068×`** (blk `[1.055, 1.084]`) vs `e3_5` |
 | `4.0 req/s` | `suffix_k8` (shared) | 52 | `320.7` | `1369 / 6539 ms` | `68.5 ms` | `14.03 / 19.03 s` | baseline (no-draft) |
-| `4.0 req/s` | **`llr_shared_k8`** | 46 | **`359.6`** (`+12.1%`) | **`497 / 4329 ms`** (`-63.7%`) | **`62.2 ms`** | **`11.87 / 16.45 s`** | **`1.186×`** `[1.151, 1.225]` (blk `[1.159, 1.222]`) |
+| `4.0 req/s` | **`llr_shared_k8`** | 46 | `359.6` (`+12.1%`) | `497 / 4329 ms` (`-63.7%`) | `62.2 ms` | `11.87 / 16.45 s` | **`1.186×`** `[1.151, 1.225]` (blk `[1.159, 1.222]`) |
 | `4.0 req/s` | `llr_isolated_k8` (req-sc.) | 54 | `243.9` | `1875 / 9660 ms` | `101.5 ms` | `21.55 / 25.40 s` | `0.671×` `[0.610, 0.738]` (sharing-off cost) |
-| `4.0 req/s` | `eagle3_k8` / `eagle3_k5` | 37 / 30 | `374.9 / 420.9` | `457 / 311 ms` | `56.0 / 43.5 ms` | `9.64 / 7.21 s` | neural baselines |
-| `4.0 req/s` | **`llr_eagle3_v3_k8` (req-sc.)** | 34 | **`398.5`** (`+6.3%`) | **`370 / 495 ms`** (`-73.9%` P95) | `50.6 ms` | `8.44 / 10.58 s` | **`1.127×`** (blk `[1.096, 1.161]`) vs `e3_8`; `0.847×` vs `e3_5` |
+| `4.0 req/s` | `eagle3_k8` / `eagle3_k5` | 38 / 31 | `364.4 / 410.6` | `459 / 342 ms` | `57.7 / 45.2 ms` | `10.13 / 7.51 s` | neural baselines |
+| `4.0 req/s` | **Unified `method="llr"` (E3, req-sc.)** | **30** | **`420.7`** (`+15.4%`) | **`294 / 405 ms`** (**`-80.0%` P95**) | **`40.3 ms`** | **`6.66 / 8.08 s`** | **`1.462×`** (blk `[1.372, 1.548]`) vs `e3_8`; **`1.111×`** (blk `[1.065, 1.153]`) vs `e3_5` |
 
 ### 5. Held-Out Third-Party `starlette 1.10.0` Attribution & AST Structural Check (`outputs_l4_paper/l4_vllm_heldout_starlette.json`, `l4_sglang_heldout_starlette.json`)
 
