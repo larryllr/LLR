@@ -364,18 +364,23 @@ def _run_vllm_mode_worker(args: argparse.Namespace) -> int:
                     chk["eos_complete"] = len(tids) < args.max_tokens
                     patch_checks.append(chk)
                     m = getattr(o, "metrics", None)
+                    ttft_ms = None
+                    e2e_ms = None
                     if m is not None:
-                        arr = getattr(m, "arrival_time", None)
-                        ft = getattr(m, "first_token_time", None)
-                        fin = getattr(m, "finished_time", None)
-                        if arr is not None and ft is not None:
-                            ttft_ms_all.append(max(0.0, (ft - arr) * 1000.0))
-                        if arr is not None and fin is not None:
-                            e2e_ms_all.append(max(0.0, (fin - arr) * 1000.0))
-                        else:
-                            e2e_ms_all.append(dt * 1000.0)
-                    else:
-                        e2e_ms_all.append(dt * 1000.0)
+                        ftl = getattr(m, "first_token_latency", None)
+                        if ftl is not None and ftl > 0:
+                            ttft_ms = float(ftl) * 1000.0
+                        elif getattr(m, "first_token_ts", None) and getattr(m, "arrival_time", None):
+                            diff = float(m.first_token_ts) - float(m.arrival_time)
+                            if diff > 0:
+                                ttft_ms = diff * 1000.0
+                        if getattr(m, "last_token_ts", None) and getattr(m, "arrival_time", None):
+                            diff = float(m.last_token_ts) - float(m.arrival_time)
+                            if diff > 0:
+                                e2e_ms = diff * 1000.0
+                    if ttft_ms is not None:
+                        ttft_ms_all.append(ttft_ms)
+                    e2e_ms_all.append(e2e_ms if e2e_ms is not None else dt * 1000.0)
                 total_tokens += wtoks
                 total_wall_s += dt
                 wave_records.append({"wave_idx": wi, "tokens": wtoks, "wall_s": round(dt, 5), "tps": round(wtoks / max(dt, 1e-9), 2)})
@@ -719,9 +724,7 @@ def main() -> int:
                     cw = cur["waves"]
                     entry[f"vs_{ref}"] = _paired_bootstrap_ratio_ci(
                         [w["wall_s"] for w in rw],
-                        [w["tokens"] for w in rw],
                         [w["wall_s"] for w in cw],
-                        [w["tokens"] for w in cw],
                     )
             comparisons[bk][m] = entry
 
