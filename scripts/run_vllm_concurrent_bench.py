@@ -264,133 +264,167 @@ def _build_32_mixed_prompts() -> list[dict[str, str]]:
     return items
 
 
-def _build_workspace_repo_prompts(repo_root: pathlib.Path) -> list[dict[str, str]]:
-    """16 realistic IDE coding-agent prompts over the LLR repository (pre-indexed via llr-index-repo).
+def _extract_ast_symbol(file_path: pathlib.Path, qualname: str) -> str:
+    """Dynamically extract exact class/method/assignment source via ``ast.parse`` (never hardcoded lines)."""
+    import ast
+    import textwrap
 
-    Mixes:
-      - 8 repo_refactor prompts: refactor/extend real classes & methods from `llr/`
-      - 8 repo_schema_edit prompts: update/extend real config/adapter/JSON definitions in `llr/`
-    """
-    def _slice(rel: str, start: int, end: int) -> str:
-        p = repo_root / rel
-        if not p.is_file():
-            return ""
-        lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
-        return "\n".join(lines[max(0, start - 1) : min(len(lines), end)])
+    src = file_path.read_text(encoding="utf-8", errors="ignore")
+    lines = src.splitlines()
+    tree = ast.parse(src)
+    parts = qualname.split(".")
+
+    def _find(nodes: list[ast.stmt], idx: int) -> ast.AST | None:
+        target = parts[idx]
+        for nd in nodes:
+            if isinstance(nd, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and nd.name == target:
+                if idx == len(parts) - 1:
+                    return nd
+                return _find(nd.body, idx + 1)
+            if idx == len(parts) - 1 and isinstance(nd, (ast.Assign, ast.AnnAssign)):
+                targets = nd.targets if isinstance(nd, ast.Assign) else [nd.target]
+                for t in targets:
+                    if isinstance(t, ast.Name) and t.id == target:
+                        return nd
+        return None
+
+    node = _find(tree.body, 0)
+    if node is None:
+        # Fallback: search nested classes/methods (e.g. conditional class definitions)
+        for nd in ast.walk(tree):
+            if isinstance(nd, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and nd.name == parts[0]:
+                if len(parts) == 1:
+                    node = nd
+                    break
+                sub = _find(nd.body, 1)
+                if sub is not None:
+                    node = sub
+                    break
+    if node is None or not hasattr(node, "lineno") or not hasattr(node, "end_lineno"):
+        raise ValueError(f"Could not locate AST symbol {qualname!r} in {file_path}")
+    start = getattr(node, "lineno", 1)
+    if getattr(node, "decorator_list", None):
+        start = min(start, min(d.lineno for d in node.decorator_list))
+    end = getattr(node, "end_lineno", start)
+    return textwrap.dedent("\n".join(lines[start - 1 : end]))
+
+
+def _build_workspace_repo_prompts(repo_root: pathlib.Path) -> list[dict[str, str]]:
+    """16 realistic IDE coding-agent prompts over the LLR repository (AST-exact symbol extraction)."""
+    def _sym(rel: str, qualname: str) -> str:
+        return _extract_ast_symbol(repo_root / rel, qualname)
 
     prompts = [
         (
             "ws_refactor_0",
             "repo_refactor",
             "Refactor `RepoCorpusIndexer.index_file` below to also skip empty 0-byte files and return `False` early. Output only the updated Python method.\n```python\n"
-            + _slice("llr/plugins/repo_indexer.py", 67, 85)
+            + _sym("llr/plugins/repo_indexer.py", "RepoCorpusIndexer.index_file")
             + "\n```",
         ),
         (
             "ws_refactor_1",
             "repo_refactor",
             "Update `RepoCorpusIndexer.index_directory` below by renaming `scanned` to `total_scanned` and keeping all logic identical. Output only code.\n```python\n"
-            + _slice("llr/plugins/repo_indexer.py", 85, 111)
+            + _sym("llr/plugins/repo_indexer.py", "RepoCorpusIndexer.index_directory")
             + "\n```",
         ),
         (
             "ws_refactor_2",
             "repo_refactor",
             "Update `RepoCorpusIndexer.save` below to include `'version': 2` in the JSON payload and keep all other keys exact. Output only code.\n```python\n"
-            + _slice("llr/plugins/repo_indexer.py", 112, 127)
+            + _sym("llr/plugins/repo_indexer.py", "RepoCorpusIndexer.save")
             + "\n```",
         ),
         (
             "ws_refactor_3",
             "repo_refactor",
             "Update `LLRServingProposer.register_request` below by renaming `pids` to `prompt_tokens` and keeping exact logic. Output only code.\n```python\n"
-            + _slice("llr/serving.py", 106, 137)
+            + _sym("llr/serving.py", "LLRServingProposer.register_request")
             + "\n```",
         ),
         (
             "ws_refactor_4",
             "repo_refactor",
-            "Update `LLRServingProposer.should_bypass_neural_draft` below by changing `strong_long` threshold check to log nothing and rename `props` to `candidates`. Output only code.\n```python\n"
-            + _slice("llr/serving.py", 144, 193)
+            "Update `LLRServingProposer.should_bypass_neural_draft` below by renaming `props` to `candidates` and keeping exact logic. Output only code.\n```python\n"
+            + _sym("llr/serving.py", "LLRServingProposer.should_bypass_neural_draft")
             + "\n```",
         ),
         (
             "ws_refactor_5",
             "repo_refactor",
             "Update `VLLMLLRProposer.filter_draft_batch` below by renaming `need_draft` to `neural_req_ids` and `bypass_ids` to `fastpath_req_ids`. Output only code.\n```python\n"
-            + _slice("llr/serving.py", 367, 378)
+            + _sym("llr/serving.py", "VLLMLLRProposer.filter_draft_batch")
             + "\n```",
         ),
         (
             "ws_refactor_6",
             "repo_refactor",
             "Update `SGLangLLRAdapter.prepare_verify_tree` below to also return `'num_nodes': len(batch.token_ids)` in the output dict. Output only code.\n```python\n"
-            + _slice("llr/serving.py", 443, 461)
+            + _sym("llr/serving.py", "SGLangLLRAdapter.prepare_verify_tree")
             + "\n```",
         ),
         (
             "ws_refactor_7",
             "repo_refactor",
             "Update `VLLMSpecDecodeLLRPlugin.prepare_step` below by renaming `neural_trees` to `draft_trees` and keeping exact logic. Output only code.\n```python\n"
-            + _slice("llr/plugins/vllm_plugin.py", 160, 190)
+            + _sym("llr/plugins/vllm_plugin.py", "VLLMSpecDecodeLLRPlugin.prepare_step")
             + "\n```",
         ),
         (
             "ws_edit_0",
             "repo_edit",
             "Update `_LLRGPUState.get_stats` below by adding `'total_fastpath': int(vals[3] + vals[4])` to the returned dict. Output only code.\n```python\n"
-            + _slice("llr/plugins/vllm_llr_kernels.py", 1390, 1410)
+            + _sym("llr/plugins/vllm_llr_kernels.py", "_LLRGPUState.get_stats")
             + "\n```",
         ),
         (
             "ws_edit_1",
             "repo_edit",
             "Update `_LLRGPUState.bump_slot_gen` below to also reset `self.spine_anchor[req_index] = -1`. Output only code.\n```python\n"
-            + _slice("llr/plugins/vllm_llr_kernels.py", 1244, 1255)
+            + _sym("llr/plugins/vllm_llr_kernels.py", "_LLRGPUState.bump_slot_gen")
             + "\n```",
         ),
         (
             "ws_edit_2",
             "repo_edit",
-            "Update `LLRProposalBatch` and `_RequestContext` dataclasses below by adding `step_count: int = 0` to `_RequestContext`. Output only code.\n```python\n"
-            + _slice("llr/serving.py", 33, 58)
+            "Update `_RequestContext` dataclass below by adding `step_count: int = 0`. Output only code.\n```python\n"
+            + _sym("llr/serving.py", "_RequestContext")
             + "\n```",
         ),
         (
             "ws_edit_3",
             "repo_edit",
-            "Update `DEFAULT_EXTENSIONS` below by adding `'.toml'` (keep if present) and `'.proto'` and `'.zig'`. Output only code.\n```python\n"
-            + _slice("llr/plugins/repo_indexer.py", 21, 36)
+            "Update `DEFAULT_EXTENSIONS` below by adding `'.proto'` and `'.zig'`. Output only code.\n```python\n"
+            + _sym("llr/plugins/repo_indexer.py", "DEFAULT_EXTENSIONS")
             + "\n```",
         ),
         (
             "ws_edit_4",
             "repo_edit",
-            "Refactor `RepoCorpusIndexer.load_sequences` and `load_into_corpus` below by adding a `min_len: int = 2` parameter. Output only code.\n```python\n"
-            + _slice("llr/plugins/repo_indexer.py", 136, 155)
+            "Refactor `RepoCorpusIndexer.load_sequences` below by adding a `min_len: int = 2` parameter. Output only code.\n```python\n"
+            + _sym("llr/plugins/repo_indexer.py", "RepoCorpusIndexer.load_sequences")
             + "\n```",
         ),
         (
             "ws_edit_5",
             "repo_edit",
             "Update `register_vllm_speculative_methods` below by renaming `existing` to `already_registered` and keeping exact behavior. Output only code.\n```python\n"
-            + _slice("llr/plugins/vllm_plugin.py", 110, 145)
+            + _sym("llr/plugins/vllm_plugin.py", "register_vllm_speculative_methods")
             + "\n```",
         ),
         (
             "ws_edit_6",
             "repo_edit",
-            "Update `LLRServingProposer.finish_request` and `get_tenant_corpus` below to guard `len(ctx.committed_tokens) >= 12`. Output only code.\n```python\n"
-            + _slice("llr/serving.py", 91, 105)
-            + "\n\n"
-            + _slice("llr/serving.py", 138, 143)
+            "Update `LLRServingProposer.finish_request` below to guard `len(ctx.committed_tokens) >= 12`. Output only code.\n```python\n"
+            + _sym("llr/serving.py", "LLRServingProposer.finish_request")
             + "\n```",
         ),
         (
             "ws_edit_7",
             "repo_edit",
             "Update `LLRServingProposer.observe_verification` below by renaming `ctoks` to `committed_ids` and keeping exact logic. Output only code.\n```python\n"
-            + _slice("llr/serving.py", 280, 345)
+            + _sym("llr/serving.py", "LLRServingProposer.observe_verification")
             + "\n```",
         ),
     ]

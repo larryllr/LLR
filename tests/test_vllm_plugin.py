@@ -64,3 +64,48 @@ def test_vllm_companion_plugin_backwards_compat(monkeypatch: pytest.MonkeyPatch)
     batches = plugin.prepare_step(["req-test-1"], [3])
     assert "req-test-1" in batches
     plugin.on_request_finished("req-test-1")
+
+
+def test_ast_repo_prompt_builders_and_executable_patch_verifier() -> None:
+    """Verify AST-extracted repo prompts never drift (exact symbol match) and AST patch verifier works."""
+    import ast
+    import sys
+
+    repo_root = pathlib.Path(__file__).resolve().parents[1]
+    scripts_dir = str(repo_root / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+
+    import run_heldout_repo_bench as rh
+    import run_vllm_concurrent_bench as rv
+
+    ws = rv._build_workspace_repo_prompts(repo_root)
+    assert len(ws) == 16
+    by_id = {p["id"]: p["prompt"] for p in ws}
+    assert "def get_stats(" in by_id["ws_edit_0"]
+    assert "def bump_slot_gen(" in by_id["ws_edit_1"]
+    assert "def index_file(" in by_id["ws_refactor_0"]
+    for p in ws:
+        code = rh.extract_code_block(p["prompt"])
+        ast.parse(code)  # every extracted snippet must be syntactically valid Python
+
+    # Held-out third-party starlette repo tasks + executable AST verifier
+    try:
+        import starlette  # noqa: F401
+    except ImportError:
+        return
+
+    _pkg_dir, _pkg_ver, tasks = rh.build_heldout_repo_tasks("starlette", max_tasks=16)
+    assert len(tasks) == 16
+    for t in tasks:
+        chk_unmod = rh.verify_patch_completion(t["prompt"], t)
+        assert chk_unmod["syntax_valid"] and chk_unmod["func_found"] and not chk_unmod["patch_pass"]
+    # Verify a real applied rename passes executable AST check
+    import re
+
+    t0 = tasks[0]
+    assert t0["task_kind"] == "rename_param"
+    orig_code = rh.extract_code_block(t0["prompt"])
+    patched_code = re.sub(rf"\b{re.escape(t0['old_name'])}\b", t0["new_name"], orig_code)
+    chk_ok = rh.verify_patch_completion(f"```python\n{patched_code}\n```", t0)
+    assert chk_ok["syntax_valid"] and chk_ok["func_found"] and chk_ok["patch_pass"]

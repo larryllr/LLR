@@ -213,3 +213,67 @@ def test_server_tenant_isolation_and_sse_streaming() -> None:
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_server_sse_streaming_multibyte_utf8_split_tokens() -> None:
+    """Regression test: multi-byte UTF-8 chars (e.g. '䶝' & '🚀') split across BPE tokens
+    must stream identically to full decode with zero U+FFFD replacement corruption."""
+    from types import SimpleNamespace
+
+    # Byte-level BPE tokenizer mapping token IDs to UTF-8 byte fragments (reproducing Qwen3 split of '䶝')
+    cjk_bytes = "䶝".encode("utf-8")  # 3 bytes: b'\xe4\xb6\x9d'
+    emoji_bytes = "🚀".encode("utf-8")  # 4 bytes: b'\xf0\x9f\x9a\x80'
+    vocab_bytes = {
+        1: b"hi ",
+        2: cjk_bytes[:2],      # partial UTF-8 lead bytes -> decodes as '\ufffd' alone
+        3: cjk_bytes[2:],      # completing byte -> [2, 3] decodes cleanly as '䶝'
+        4: b" ",
+        5: emoji_bytes[:2],    # partial 4-byte emoji
+        6: emoji_bytes[2:3],   # still incomplete
+        7: emoji_bytes[3:],    # completes '🚀'
+        8: b"!",
+    }
+
+    class _ByteSplitTok:
+        eos_token_id = 0
+
+        def encode(self, text: str, add_special_tokens: bool = False) -> list[int]:
+            return [1]
+
+        def decode(self, ids: list[int], skip_special_tokens: bool = True) -> str:
+            raw = b"".join(vocab_bytes.get(int(i), b"") for i in ids)
+            return raw.decode("utf-8", errors="replace")
+
+    class _StubEngine:
+        corpus_index = None
+
+        def generate(self, prompt_ids, *, on_tokens=None, **kwargs):
+            seq = [1, 2, 3, 4, 5, 6, 7, 8]
+            # Emit one token at a time (worst-case UTF-8 split across consecutive callbacks)
+            for tid in seq:
+                if on_tokens is not None:
+                    on_tokens([tid])
+            return SimpleNamespace(
+                generated_ids=seq,
+                telemetry=SimpleNamespace(
+                    tokens_per_sec=100.0,
+                    mean_accepted_per_pass=1.0,
+                    prefill_time_s=0.001,
+                    graft_salvages=0,
+                    fast_path_bypasses=0,
+                ),
+            )
+
+    tok = _ByteSplitTok()
+    state = LLRServerState("utf8-test", _StubEngine(), tok)
+    streamed: list[str] = []
+    out = state.generate_chat(
+        [{"role": "user", "content": "test"}],
+        max_tokens=16,
+        on_chunk=streamed.append,
+    )
+    full_decoded = out["choices"][0]["message"]["content"]
+    joined_stream = "".join(streamed)
+    assert full_decoded == "hi 䶝 🚀!"
+    assert "\ufffd" not in joined_stream
+    assert joined_stream == full_decoded

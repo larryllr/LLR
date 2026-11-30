@@ -132,18 +132,34 @@ class LLRServerState:
         tid = (tenant_id or "default").strip() or "default"
 
         all_stream_ids: list[int] = []
-        emitted_text_len = 0
+        emitted_text = ""
+
+        def _flush_stream(*, final: bool = False) -> None:
+            nonlocal emitted_text
+            if on_chunk is None or not all_stream_ids:
+                return
+            full_text = self.tokenizer.decode(all_stream_ids, skip_special_tokens=True)
+            if not final and full_text.endswith("\ufffd"):
+                # Buffer incomplete multi-byte UTF-8 sequences split across BPE tokens
+                # (e.g. CJK / emoji chars) until the completing byte token arrives.
+                safe_text = full_text.rstrip("\ufffd")
+            else:
+                safe_text = full_text
+            if safe_text.startswith(emitted_text):
+                delta = safe_text[len(emitted_text) :]
+                if delta:
+                    emitted_text = safe_text
+                    on_chunk(delta)
+            elif final and len(safe_text) > len(emitted_text):
+                delta = safe_text[len(emitted_text) :]
+                emitted_text = safe_text
+                on_chunk(delta)
 
         def _on_tokens(new_ids: list[int]) -> None:
-            nonlocal emitted_text_len
             if on_chunk is None:
                 return
             all_stream_ids.extend(new_ids)
-            full_text = self.tokenizer.decode(all_stream_ids, skip_special_tokens=True)
-            delta = full_text[emitted_text_len:]
-            emitted_text_len = len(full_text)
-            if delta:
-                on_chunk(delta)
+            _flush_stream(final=False)
 
         with self.lock:
             corpus = self.get_corpus(tid)
@@ -156,6 +172,7 @@ class LLRServerState:
                 corpus_index=corpus,
                 on_tokens=_on_tokens if on_chunk is not None else None,
             )
+            _flush_stream(final=True)
             dt = max(time.perf_counter() - t0, 1e-6)
             # Commit generated output strictly into THIS tenant's bounded Tier-2 corpus (zero cross-tenant leakage).
             if len(res.generated_ids) >= 8:
