@@ -994,6 +994,11 @@ if HAS_TRITON:
         if hit_any == 0:
             return
 
+        # Record true pure Suffix/Corpus/Del/Rolling-Tail length BEFORE noisy Bank rollout
+        # so parallel block drafters (DFlash/DSpark) never mistake 2-gram Bank guesses for
+        # exact verbatim continuations.
+        tl.store(fp_valid_len_ptr + b, filled.to(tl.int32))
+
         # Complete any remaining Fast-Path slots [filled .. K-1] via GPU 3-Gram -> 2-Gram Bank.
         if ENABLE_BANK & (filled < K):
             c_prev = prev_tok
@@ -1031,9 +1036,6 @@ if HAS_TRITON:
                         alive = tl.zeros((), tl.int32)
             if bank_added > 0:
                 tl.atomic_add(stats_ptr + 7, bank_added)
-
-        # Record true non-fallback filled length before padding (used by parallel DFlash/DSpark overlay).
-        tl.store(fp_valid_len_ptr + b, filled.to(tl.int32))
 
         # Fill any trailing unfilled slots safely with the last valid token (confidence = 0.0).
         fallback_tok = tl.load(fp_drafts_ptr + b * K + tl.maximum(filled - 1, 0))
@@ -1308,11 +1310,11 @@ if HAS_TRITON:
     ):
         """Zero-sync GPU overlay for parallel block drafters (DFlash / DSpark / MultiModuleMTP).
 
-        Overlays high-confidence Suffix / Corpus / Del / Rolling-Tail matches onto greedy
-        rows. When a partial match re-converges with the parallel drafter's trajectory at
-        ``vlen - 1``, preserves the drafter's parallel tokens & confidences on ``[vlen..K-1]``;
-        otherwise applies Bank-extended slots and zeros stale trailing confidences so
-        AdaptiveVerificationManager trims them cleanly.
+        Zero-truncation guarantee: never shortens a strong parallel block with a short
+        non-convergent match. Only overlays when either (a) a pure verbatim Suffix/Corpus/Del
+        match fills the entire block (``vlen >= K``), or (b) a partial match of length
+        ``>= MIN_OVERLAY_LEN`` re-converges seamlessly with the parallel drafter's trajectory
+        at ``vlen - 1`` (preserving all trailing parallel tokens ``[vlen..K-1]`` intact).
         """
         b = tl.program_id(0).to(tl.int64)
         if tl.load(num_sampled_ptr + b) <= 0:
@@ -1326,17 +1328,23 @@ if HAS_TRITON:
         if vlen < MIN_OVERLAY_LEN:
             return
 
-        # Check whether the suffix/regraft prefix re-converged with the parallel drafter
-        # at its boundary `vlen - 1` so trailing parallel slots stay valid.
-        reconverged = tl.zeros((), tl.int32)
-        if vlen < K:
-            fp_last = tl.load(fp_drafts_ptr + b * K + vlen - 1)
-            orig_last = tl.load(drafts_ptr + b * drafts_stride + vlen - 1)
-            if fp_last == orig_last:
-                reconverged = tl.full((), 1, tl.int32)
+        if vlen >= K:
+            for k in tl.static_range(K):
+                tok = tl.load(fp_drafts_ptr + b * K + k)
+                tl.store(drafts_ptr + b * drafts_stride + k, tok)
+                if ADAPTIVE:
+                    c_fp = tl.load(fp_conf_ptr + b * K + k)
+                    tl.store(conf_ptr + b * conf_stride + k, c_fp)
+            return
+
+        # Partial match: overlay ONLY when it re-converges with the parallel drafter at vlen - 1.
+        fp_last = tl.load(fp_drafts_ptr + b * K + vlen - 1)
+        orig_last = tl.load(drafts_ptr + b * drafts_stride + vlen - 1)
+        if fp_last != orig_last:
+            return
 
         for k in tl.static_range(K):
-            if (k < vlen) | (reconverged == 0):
+            if k < vlen:
                 tok = tl.load(fp_drafts_ptr + b * K + k)
                 tl.store(drafts_ptr + b * drafts_stride + k, tok)
                 if ADAPTIVE:
@@ -2465,6 +2473,14 @@ class _LLRParallelDraftMixin(_LLRSharedOverlayMixin):
     ):
         super().__init__(vllm_config, device)  # type: ignore[misc]
         self._init_llr_overlay(vllm_config, device, req_states)
+        # Parallel block drafters (DFlash/DSpark, K>=10) already predict a full 15-16 token
+        # block in one pass; disable per-step full-vocab rejected-logit argmax harvesting so
+        # cold novel steps incur ~0.04 ms overlay cost while exact full-block local/corpus/repo
+        # matches still fire at full speed.
+        if self._llr_num_spec_steps >= 10:
+            self.llr_state.enable_regraft = False
+            self.llr_state.enable_bank = False
+            self._llr_parallel_min_overlay = max(self._llr_parallel_min_overlay, 6)
 
     @torch.inference_mode()
     def propose(self, *args: Any, **kwargs: Any) -> torch.Tensor:
