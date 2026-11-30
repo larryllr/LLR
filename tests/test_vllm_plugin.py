@@ -103,16 +103,55 @@ def test_ast_repo_prompt_builders_and_executable_patch_verifier() -> None:
     # Verify a real applied rename passes executable AST check
     import re
 
-    t0 = tasks[0]
-    assert t0["task_kind"] == "rename_param"
-    orig_code = rh.extract_code_block(t0["prompt"])
-    patched_code = re.sub(rf"\b{re.escape(t0['old_name'])}\b", t0["new_name"], orig_code)
-    chk_ok = rh.verify_patch_completion(f"```python\n{patched_code}\n```", t0)
-    assert chk_ok["syntax_valid"] and chk_ok["func_found"] and chk_ok["patch_pass"]
+    # 1. Verify ALL 8 compliant rename_param patches pass, while stale old_name in body fails
+    rename_tasks = [t for t in tasks if t["task_kind"] == "rename_param"]
+    addkw_tasks = [t for t in tasks if t["task_kind"] == "add_kwarg"]
+    assert len(rename_tasks) == 8 and len(addkw_tasks) == 8
 
-    # Adversarial check: stubbed body and positional (non-kwonly) add_kwarg must fail
-    t1 = tasks[1]
-    assert t1["task_kind"] == "add_kwarg"
+    for t in rename_tasks:
+        orig_tree = ast.parse(t["orig_code"])
+        fn = orig_tree.body[0]
+        assert isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs:
+            if a.arg == t["old_name"]:
+                a.arg = t["new_name"]
+        for nd in ast.walk(fn):
+            if isinstance(nd, ast.Name) and nd.id == t["old_name"]:
+                nd.id = t["new_name"]
+        ok_code = ast.unparse(orig_tree)
+        chk_ok = rh.verify_patch_completion(f"```python\n{ok_code}\n```", t)
+        assert chk_ok["syntax_valid"] and chk_ok["func_found"] and chk_ok["patch_pass"], t["id"]
+
+    # Adversarial rename: signature renamed, body still references old_name -> must FAIL
+    t0 = rename_tasks[0]
+    t0_tree = ast.parse(t0["orig_code"])
+    t0_fn = t0_tree.body[0]
+    for a in t0_fn.args.args:
+        if a.arg == t0["old_name"]:
+            a.arg = t0["new_name"]
+    t0_fn.body.insert(0, ast.parse(f"_ = {t0['new_name']}; __ = {t0['new_name']}").body[0])
+    chk_stale = rh.verify_patch_completion(f"```python\n{ast.unparse(t0_tree)}\n```", t0)
+    assert chk_stale["syntax_valid"] and chk_stale["func_found"] and not chk_stale["patch_pass"]
+
+    # 2. Verify ALL 8 compliant add_kwarg (`*, <kw>: bool = False`, unchanged body) patches pass
+    for t in addkw_tasks:
+        orig_tree = ast.parse(t["orig_code"])
+        fn = orig_tree.body[0]
+        assert isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+        fn.args.kwonlyargs.append(ast.arg(arg=t["added_kw"], annotation=ast.Name(id="bool", ctx=ast.Load())))
+        fn.args.kw_defaults.append(ast.Constant(value=False))
+        ok_code = ast.unparse(orig_tree)
+        chk_ok = rh.verify_patch_completion(f"```python\n{ok_code}\n```", t)
+        assert chk_ok["syntax_valid"] and chk_ok["func_found"] and chk_ok["patch_pass"], t["id"]
+
+    # Adversarial add_kwarg: wrong default (`= None`), missing bool type, positional arg, or stubbed body -> ALL FAIL
+    t1 = addkw_tasks[0]
+    t1_none = ast.parse(t1["orig_code"])
+    t1_none.body[0].args.kwonlyargs.append(ast.arg(arg=t1["added_kw"], annotation=ast.Name(id="bool", ctx=ast.Load())))
+    t1_none.body[0].args.kw_defaults.append(ast.Constant(value=None))
+    chk_none = rh.verify_patch_completion(f"```python\n{ast.unparse(t1_none)}\n```", t1)
+    assert chk_none["syntax_valid"] and chk_none["func_found"] and not chk_none["patch_pass"]
+
     stub_bad = (
         f"```python\ndef {t1['func_name']}({t1['added_kw']}):\n"
         + "    pass\n" * max(4, t1["orig_stmts"])
@@ -120,3 +159,18 @@ def test_ast_repo_prompt_builders_and_executable_patch_verifier() -> None:
     )
     chk_bad = rh.verify_patch_completion(stub_bad, t1)
     assert chk_bad["syntax_valid"] and chk_bad["func_found"] and not chk_bad["patch_pass"]
+
+    # 3. Verify reproducible 4-request block bootstrap on archived online Poisson JSON
+    poisson_json = repo_root / "outputs_l4_paper" / "l4_vllm_online_poisson.json"
+    if poisson_json.exists():
+        import run_vllm_online_poisson_bench as rp
+
+        po = json.loads(poisson_json.read_text(encoding="utf-8-sig"))
+        b2 = [r["e2e_ms"] for r in po["results"]["suffix_k8"]["2.0"]["requests"]]
+        c2 = [r["e2e_ms"] for r in po["results"]["llr_shared_k8"]["2.0"]["requests"]]
+        ci2 = rp._block_bootstrap_ci_mean_ratio(b2, c2, block_size=4, n_boot=10000, seed=20261130)
+        assert ci2["ratio"] == 1.1162 and ci2["ci95_low"] == 0.98 and ci2["ci95_high"] == 1.2071
+        b4 = [r["e2e_ms"] for r in po["results"]["suffix_k8"]["4.0"]["requests"]]
+        c4 = [r["e2e_ms"] for r in po["results"]["llr_shared_k8"]["4.0"]["requests"]]
+        ci4 = rp._block_bootstrap_ci_mean_ratio(b4, c4, block_size=4, n_boot=10000, seed=20261130)
+        assert ci4["ratio"] == 1.1864 and ci4["ci95_low"] == 1.1587 and ci4["ci95_high"] == 1.2225

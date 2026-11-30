@@ -152,11 +152,11 @@ All offline cold-corpus benchmarks use 32 balanced prompts across 4 domains (Cod
 | `4.0 req/s` | **`llr_shared_k8`** | 46 | **`359.6`** (`+12.1%`) | **`497 / 4329 ms`** (`-63.7%`) | **`62.2 ms`** | **`11.87 / 16.45 s`** | **`1.186×`** `[1.151, 1.225]` (blk `[1.159, 1.222]`) |
 | `4.0 req/s` | `llr_isolated_k8` (req-sc.) | 54 | `243.9` | `1875 / 9660 ms` | `101.5 ms` | `21.55 / 25.40 s` | `0.671×` `[0.610, 0.738]` (sharing-off cost) |
 | `4.0 req/s` | `eagle3_k8` / `eagle3_k5` | 37 / 30 | `374.9 / 420.9` | `457 / 311 ms` | `56.0 / 43.5 ms` | `9.64 / 7.21 s` | neural baselines |
-| `4.0 req/s` | **`llr_eagle3_v3_k8` (req-sc.)** | 34 | **`398.5`** (`+6.3%`) | **`370 / 495 ms`** (`-73.9%` P95) | `50.6 ms` | `8.44 / 10.58 s` | **`1.127×`** (blk `[1.096, 1.161]`) vs `e3_8`; `0.847×` vs `e3_5` |
+| `4.0 req/s` | **`llr_eagle3_v3_k8` (req-sc.)** | 34 | **`398.5`** (`+6.3%`) | **`370 / 495 ms`** (`-73.9%` P95) | `50.6 ms` | `8.44 / 10.58 s` | **`1.127×`** (blk `[1.097, 1.161]`) vs `e3_8`; `0.847×` vs `e3_5` |
 
 ### 5. Held-Out Third-Party `starlette 1.10.0` Attribution & AST Structural Check (`outputs_l4_paper/l4_vllm_heldout_starlette.json`, `l4_sglang_heldout_starlette.json`)
 
-36 `.py` files (`58,877` corpus tokens scanned+tokenized in **`268.5–277.7 ms`**), 16 AST-extracted edit prompts (mean input `217.9` tokens, `max_tokens=320`). **Every single mode passes `16/16` AST structural checks (parseable target function, required parameter name, statement count), `16/16` finish below the 320-token cap, and `16/16 (100%)` exact parity!** (`suffix_repo` = same-repo suffix-only plugin control with regrafting/bank disabled; SGLang `nocorpus` = no external preloaded corpus, dynamic sharing retained.)
+36 `.py` files (`58,877` corpus tokens scanned+tokenized in **`268.5–277.7 ms`**), 16 AST-extracted edit prompts (mean input `217.9` tokens, `max_tokens=320`). **Every single mode passes `16/16` AST structural checks (using the archived `08e93d9` structural checker), `16/16` finish below the 320-token cap, and `16/16 (100%)` exact parity!** (`suffix_repo` = same-repo suffix-only plugin control with regrafting/bank disabled; SGLang `nocorpus` = no external preloaded corpus, dynamic sharing retained.)
 
 | Engine & Batch | Stock `eagle3` | Same-Repo `suffix_repo` / `repo_nograft` | `nocorpus` | **Full LLR + Repo** (`τ`) | vs Stock `eagle3` (95% CI) | E2E P95 (`e3 → LLR`) |
 |---|---:|---:|---:|---:|---:|---:|

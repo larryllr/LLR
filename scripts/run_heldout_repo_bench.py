@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Held-Out Third-Party Repository Benchmark with Strong Same-Repo Suffix Baseline,
-Controlled Attribution Ablation, and Automated Executable AST Patch Verification.
+"""Held-Out Third-Party Repository Benchmark with Same-Repo Suffix Control,
+Controlled Attribution Ablation, and Automated AST Structural Verification.
 
-Addresses every repository-benchmark requirement cleanly:
+Addresses repository-benchmark attribution cleanly:
   1. Uses a 100% held-out third-party open-source repository (`starlette`, installed via pip,
      never involved in LLR development) with pinned version & package path logged.
-  2. Extracts all 16 self-contained functions/methods (10..24 lines each) dynamically via
+  2. Extracts all 16 self-contained functions/methods (10..22 lines each) dynamically via
      `ast.parse()` — zero hardcoded line numbers and zero mismatched slices.
-  3. Uses `max_tokens=320` so outputs terminate naturally on EOS instead of truncating at 160.
-  4. Verifies every generated completion via automated AST syntax + semantic patch inspection
-     (`syntax_valid/16`, `patch_pass/16`, `eos_complete/16`, and exact token parity).
+  3. Uses `max_tokens=320` so outputs can finish below the generation length cap instead of
+     truncating at 160.
+  4. Verifies every generated completion via automated AST structural checks
+     (`syntax_valid/16`, `patch_pass/16`, `<max_tokens` completion rate, and exact token parity);
+     full upstream unit-test execution against patched repository files remains separate future work.
   5. Separates every attribution axis cleanly on the exact same held-out repo & model:
      - vLLM (`--engine vllm`):
          * `eagle3_k8`                  : stock vLLM EAGLE-3 (no repo index)
@@ -139,6 +141,7 @@ def build_heldout_repo_tasks(pkg_name: str = "starlette", max_tasks: int = 16) -
                     "old_name": old_arg,
                     "new_name": new_arg,
                     "orig_stmts": c["stmt_count"],
+                    "orig_code": snippet,
                     "prompt": prompt,
                 }
             )
@@ -158,7 +161,10 @@ def build_heldout_repo_tasks(pkg_name: str = "starlette", max_tasks: int = 16) -
                     "func_name": fn,
                     "task_kind": "add_kwarg",
                     "added_kw": add_kw,
+                    "added_kw_type": "bool",
+                    "added_kw_default": False,
                     "orig_stmts": c["stmt_count"],
+                    "orig_code": snippet,
                     "prompt": prompt,
                 }
             )
@@ -171,8 +177,42 @@ def extract_code_block(text: str) -> str:
     return textwrap.dedent(code).strip()
 
 
+def _parse_single_func(code: str, func_name: str) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+    for nd in tree.body:
+        if isinstance(nd, (ast.FunctionDef, ast.AsyncFunctionDef)) and nd.name == func_name:
+            return nd
+    return None
+
+
+def _rename_name_nodes(stmts: list[ast.stmt], old_name: str, new_name: str) -> list[str]:
+    class _Renamer(ast.NodeTransformer):
+        def visit_Name(self, node: ast.Name) -> ast.AST:
+            if node.id == old_name:
+                return ast.copy_location(ast.Name(id=new_name, ctx=node.ctx), node)
+            return node
+
+    import copy
+
+    cloned = [copy.deepcopy(s) for s in stmts]
+    transformed = [_Renamer().visit(s) for s in cloned]
+    return [ast.dump(s) for s in transformed]
+
+
 def verify_patch_completion(text: str, task: dict[str, Any]) -> dict[str, bool]:
-    """Automated AST structural check for held-out repository edit completions."""
+    """Automated AST structural check for held-out repository edit completions.
+
+    Enforces exact task metadata contracts:
+      - `rename_param`: `new_name` replaces `old_name` in signature, `old_name` has zero
+        remaining Name references in the body, `new_name` is referenced >= 2 times, and
+        the function body AST matches the original body with `old_name -> new_name`.
+      - `add_kwarg`: `added_kw` appears in `kwonlyargs` with type annotation `bool`
+        and literal default `False` (`task["added_kw_default"]`), existing parameters are
+        preserved, and the function body AST matches the original body identically.
+    """
     code = extract_code_block(text)
     if not code:
         return {"syntax_valid": False, "func_found": False, "patch_pass": False}
@@ -188,6 +228,9 @@ def verify_patch_completion(text: str, task: dict[str, Any]) -> dict[str, bool]:
             break
     if target_fn is None:
         return {"syntax_valid": True, "func_found": False, "patch_pass": False}
+
+    orig_code = task.get("orig_code") or extract_code_block(task.get("prompt", ""))
+    orig_fn = _parse_single_func(orig_code, task["func_name"]) if orig_code else None
 
     # Reject trivially stubbed bodies (e.g., repeated `pass` / `return None`)
     non_trivial_stmts = [
@@ -209,24 +252,59 @@ def verify_patch_completion(text: str, task: dict[str, Any]) -> dict[str, bool]:
     if task["task_kind"] == "rename_param":
         old_n = task["old_name"]
         new_n = task["new_name"]
-        all_arg_names = [a.arg for a in target_fn.args.args] + [a.arg for a in target_fn.args.kwonlyargs]
-        body_names = [n.id for n in ast.walk(target_fn) if isinstance(n, ast.Name)]
-        passed = (new_n in all_arg_names) and (old_n not in all_arg_names) and (body_names.count(new_n) >= 2)
+        all_arg_names = (
+            [a.arg for a in target_fn.args.posonlyargs]
+            + [a.arg for a in target_fn.args.args]
+            + [a.arg for a in target_fn.args.kwonlyargs]
+        )
+        body_names = [n.id for st in target_fn.body for n in ast.walk(st) if isinstance(n, ast.Name)]
+        sig_ok = (new_n in all_arg_names) and (old_n not in all_arg_names)
+        refs_ok = (old_n not in body_names) and (body_names.count(new_n) >= 2)
+        if orig_fn is not None:
+            expected_body = _rename_name_nodes(orig_fn.body, old_n, new_n)
+            actual_body = [ast.dump(s) for s in target_fn.body]
+            body_match = actual_body == expected_body
+        else:
+            body_match = True
+        passed = sig_ok and refs_ok and body_match
         return {"syntax_valid": True, "func_found": True, "patch_pass": bool(passed)}
 
     if task["task_kind"] == "add_kwarg":
         add_kw = task["added_kw"]
-        kw_names = [a.arg for a in target_fn.args.kwonlyargs]
+        expected_default = task.get("added_kw_default", False)
+        expected_type = task.get("added_kw_type", "bool")
+        kw_args = target_fn.args.kwonlyargs
+        kw_names = [a.arg for a in kw_args]
         if add_kw not in kw_names:
             return {"syntax_valid": True, "func_found": True, "patch_pass": False}
         kw_idx = kw_names.index(add_kw)
+        kw_arg = kw_args[kw_idx]
         kw_default = (
             target_fn.args.kw_defaults[kw_idx]
             if kw_idx < len(target_fn.args.kw_defaults)
             else None
         )
-        default_is_none = isinstance(kw_default, ast.Constant) and kw_default.value is None
-        return {"syntax_valid": True, "func_found": True, "patch_pass": bool(default_is_none)}
+        default_ok = (
+            isinstance(kw_default, ast.Constant)
+            and type(kw_default.value) is type(expected_default)
+            and kw_default.value == expected_default
+        )
+        ann = kw_arg.annotation
+        type_ok = (
+            (isinstance(ann, ast.Name) and ann.id == expected_type)
+            or (isinstance(ann, ast.Constant) and ann.value == expected_type)
+        )
+        if orig_fn is not None:
+            orig_pos = [a.arg for a in orig_fn.args.posonlyargs] + [a.arg for a in orig_fn.args.args]
+            tgt_pos = [a.arg for a in target_fn.args.posonlyargs] + [a.arg for a in target_fn.args.args]
+            orig_kw = [a.arg for a in orig_fn.args.kwonlyargs]
+            sig_preserved = (tgt_pos == orig_pos) and all(k in kw_names for k in orig_kw)
+            body_match = [ast.dump(s) for s in target_fn.body] == [ast.dump(s) for s in orig_fn.body]
+        else:
+            sig_preserved = True
+            body_match = True
+        passed = default_ok and type_ok and sig_preserved and body_match
+        return {"syntax_valid": True, "func_found": True, "patch_pass": bool(passed)}
 
     return {"syntax_valid": True, "func_found": True, "patch_pass": False}
 

@@ -18,6 +18,7 @@ import asyncio
 import json
 import os
 import pathlib
+import random
 import signal
 import subprocess
 import sys
@@ -54,6 +55,48 @@ def _paired_bootstrap_ci_mean_ratio(base_vals: list[float], cand_vals: list[floa
         "ratio": round(point, 4),
         "ci95_low": round(float(np.percentile(ratios, 2.5)), 4),
         "ci95_high": round(float(np.percentile(ratios, 97.5)), 4),
+    }
+
+
+def _block_bootstrap_ci_mean_ratio(
+    base_vals: list[float],
+    cand_vals: list[float],
+    block_size: int = 4,
+    n_boot: int = 10000,
+    seed: int = 20261130,
+) -> dict[str, Any]:
+    """Contiguous non-overlapping block-bootstrap 95% CI for sum(base)/sum(cand).
+
+    Uses a fresh `random.Random(seed)` per comparison pair over contiguous blocks
+    of size `block_size` (e.g., 16 blocks of 4 for 64 queued requests) to account
+    for within-queue temporal autocorrelation.
+    """
+    n = len(base_vals)
+    assert n == len(cand_vals) and n > 0
+    blocks = [(i, min(i + block_size, n)) for i in range(0, n, block_size)]
+    nb = len(blocks)
+    point = sum(base_vals) / max(sum(cand_vals), 1e-12)
+    rng = random.Random(seed)
+    ratios: list[float] = []
+    for _ in range(n_boot):
+        sb = 0.0
+        sc = 0.0
+        for _ in range(nb):
+            lo, hi = blocks[rng.randrange(nb)]
+            sb += sum(base_vals[lo:hi])
+            sc += sum(cand_vals[lo:hi])
+        ratios.append(sb / max(sc, 1e-12))
+    ratios.sort()
+    lo_idx = max(0, int(0.025 * n_boot))
+    hi_idx = min(n_boot - 1, int(0.975 * n_boot))
+    return {
+        "ratio": round(point, 4),
+        "ci95_low": round(ratios[lo_idx], 4),
+        "ci95_high": round(ratios[hi_idx], 4),
+        "block_size": block_size,
+        "n_blocks": nb,
+        "n_boot": n_boot,
+        "seed": seed,
     }
 
 
@@ -330,6 +373,9 @@ def main() -> int:
                 b_e2e = [r["e2e_ms"] for r in results[base][rk]["requests"]]
                 c_e2e = [r["e2e_ms"] for r in results[cand][rk]["requests"]]
                 comparisons[rk][f"{cand}_vs_{base}_e2e_speedup"] = _paired_bootstrap_ci_mean_ratio(b_e2e, c_e2e)
+                comparisons[rk][f"{cand}_vs_{base}_e2e_speedup_block4"] = _block_bootstrap_ci_mean_ratio(
+                    b_e2e, c_e2e, block_size=4, n_boot=10000, seed=20261130
+                )
 
     import torch
     payload = {
