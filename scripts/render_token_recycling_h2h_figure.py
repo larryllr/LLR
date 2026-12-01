@@ -303,19 +303,19 @@ def draw_panel_b_1d_budget(
     trr_cmp = s2["paired_comparisons"]["TR_Regraft_vs_TokenRecycling"]["overall"]
     draw.text(
         (x0 + 32, c_y0 + 10),
-        f"Slot-Budget Law: At B=16 (~10 spare slots), unpruned 3-way spines crowd out",
+        f"Tested Regimes: In B=16 1D E3 (~10 spare slots), unpruned 3-way spines crowd out",
         font=f_lbl,
         fill=(146, 64, 14),
     )
     draw.text(
         (x0 + 32, c_y0 + 30),
-        f"depth-1 TR branches ({trr_cmp['rel_pct']:+.2f}%, 95% CI [{trr_cmp['rel_pct_ci95_lo']:+.2f}%, {trr_cmp['rel_pct_ci95_hi']:+.2f}%]). At B=32 (Panel A),",
+        f"depth-1 TR branches ({trr_cmp['rel_pct']:+.2f}%, 95% CI [{trr_cmp['rel_pct_ci95_lo']:+.2f}%, {trr_cmp['rel_pct_ci95_hi']:+.2f}%]). In B=32 Zero-Draft (Panel A),",
         font=f_note,
         fill=(120, 53, 15),
     )
     draw.text(
         (x0 + 32, c_y0 + 47),
-        "both fit without crowding -> strictly positive +4.4% to +10.9% orthogonal gain.",
+        "composing TR + 3-Way Regraft yields +4.4% to +10.9% across all 4/4 tested settings.",
         font=f_note,
         fill=(4, 120, 87),
     )
