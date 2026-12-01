@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
 """Matched Multi-Seed Natural-EOS Online Poisson Ablation on Unmodified `vllm serve`.
 
-Cleanly separates every factor inside universal `method="llr"` by giving stock `eagle3`
+Cleanly separates every factor inside universal `method="llr"` via a 6-arm 2x2 factorial
+ablation over (BF16 vs. SM89 FP8 draft) x (regraft+bank OFF vs. ON), giving stock `eagle3`
 the EXACT same vLLM native Dynamic-K schedule `[(1,8,8),(9,16,5),(17,1024,4)]` and matched
-draft quantization, across 3 independent Poisson arrival seeds (48 reqs/seed = 144 reqs
-per arm per rate) with natural EOS stopping (`enable_thinking=False`, `max_tokens=384`):
+BF16 draft weights across Arms 2-4, across 3 independent Poisson arrival seeds (48 reqs/seed
+= 144 reqs/arm/rate) with natural EOS stopping (`enable_thinking=False`, `max_tokens=384`):
 
   1. `e3_k8_bf16`          : Stock `eagle3`, static K=8, BF16 draft
   2. `e3_dyn_bf16`         : Stock `eagle3`, Dynamic K `[(1,8,8),(9,16,5),(17,1024,4)]`, BF16 draft
-  3. `e3_dyn_fp8head`      : Stock `eagle3`, Dynamic K, stock `draft_lm_head_quantization="fp8"`
-  4. `llr_dyn_bf16_full`   : Unified `llr`, Dynamic K, pure BF16 draft (identical draft weights to #2!)
-  5. `llr_dyn_fp8_nograft` : Unified `llr`, Dynamic K, SM89 FP8 draft, Suffix FP + Mid-Chain ONLY (no regraft/bank)
-  6. `llr_dyn_fp8_full`    : Unified `llr`, Dynamic K, SM89 FP8 draft, Full LLR (FP + Mid-Chain + Regraft + Bank)
+  3. `llr_dyn_bf16_nograft`: Unified `llr`, Dynamic K, BF16 draft, `enable_regraft=False, enable_ngram_bank=False`
+  4. `llr_dyn_bf16_full`   : Unified `llr`, Dynamic K, BF16 draft, `enable_regraft=True, enable_ngram_bank=True`
+  5. `llr_dyn_fp8_nograft` : Unified `llr`, Dynamic K, SM89 FP8 draft, `enable_regraft=False, enable_ngram_bank=False`
+  6. `llr_dyn_fp8_full`    : Unified `llr`, Dynamic K, SM89 FP8 draft, `enable_regraft=True, enable_ngram_bank=True`
 
-All LLR arms run strictly request-scoped (`VLLM_LLR_TENANT_ISOLATION=1`, `--disable-prefix-caching`),
-with a fresh `vllm serve` process restarted for every `(arm, rate)` pair, and exact output
-SHA-256 text parity + natural EOS rates archived per request.
+(Stock `vllm==0.34.0` rejects `"quantization"` in `Eagle3SpeculatorConfig` and raises
+`ValueError` on `"draft_lm_head_quantization":"fp8"` for EAGLE-3's separate 32K `lm_head`,
+so draft precision is isolated across Arms 3->5 and 4->6.) All LLR arms run strictly
+request-scoped (`VLLM_LLR_TENANT_ISOLATION=1`, `--disable-prefix-caching`), with a fresh
+`vllm serve` process restarted for every `(arm, rate)` pair, and full-text SHA-256 hashes +
+natural EOS rates archived per request.
 """
 
 from __future__ import annotations
@@ -426,6 +430,10 @@ def _compute_comparisons(
         ("llr_dyn_bf16_nograft", "e3_dyn_bf16"),
         ("llr_dyn_bf16_full", "llr_dyn_bf16_nograft"),
         ("llr_dyn_bf16_full", "e3_dyn_bf16"),
+        ("llr_dyn_fp8_nograft", "llr_dyn_bf16_nograft"),
+        ("llr_dyn_fp8_full", "llr_dyn_fp8_nograft"),
+        ("llr_dyn_fp8_nograft", "e3_dyn_bf16"),
+        ("llr_dyn_fp8_nograft", "e3_k8_bf16"),
         ("llr_dyn_fp8_full", "llr_dyn_bf16_full"),
         ("llr_dyn_fp8_full", "e3_dyn_bf16"),
         ("llr_dyn_fp8_full", "e3_k8_bf16"),
@@ -494,7 +502,7 @@ def main() -> int:
     parser.add_argument("--num-requests", type=int, default=48)
     parser.add_argument(
         "--arms",
-        default="e3_k8_bf16,e3_dyn_bf16,llr_dyn_bf16_nograft,llr_dyn_bf16_full,llr_dyn_fp8_full",
+        default="e3_k8_bf16,e3_dyn_bf16,llr_dyn_bf16_nograft,llr_dyn_bf16_full,llr_dyn_fp8_nograft,llr_dyn_fp8_full",
     )
     parser.add_argument("--port", type=int, default=8125)
     parser.add_argument("--out", default="/content/l4_vllm_matched_online_ablation.json")
@@ -557,7 +565,13 @@ def main() -> int:
         results.setdefault(arm, {})
         spec_cfg, env_extra = _spec_config_for_arm(arm, args.eagle3_model)
         env = os.environ.copy()
-        for k in ("VLLM_LLR_CORPUS_PATH", "VLLM_LLR_QUANTIZE_DRAFT_FP8", "VLLM_LLR_TENANT_ISOLATION"):
+        for k in (
+            "VLLM_LLR_CORPUS_PATH",
+            "VLLM_LLR_QUANTIZE_DRAFT_FP8",
+            "VLLM_LLR_TENANT_ISOLATION",
+            "VLLM_LLR_ENABLE_REGRAFT",
+            "VLLM_LLR_ENABLE_NGRAM_BANK",
+        ):
             env.pop(k, None)
         env.update(env_extra)
 

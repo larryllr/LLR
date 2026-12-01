@@ -77,6 +77,21 @@ def _parse_bool_env(name: str) -> bool | None:
     return None
 
 
+def resolve_llr_bool_option(
+    opts: dict[str, Any],
+    key: str,
+    env_name: str,
+    default: bool,
+) -> bool:
+    """Resolve a boolean LLR speculator option: ``speculator_options[key]`` > env var > default."""
+    if key in opts and opts[key] is not None:
+        return bool(opts[key])
+    env_val = _parse_bool_env(env_name)
+    if env_val is not None:
+        return env_val
+    return default
+
+
 def _infer_parallel_num_spec_tokens(model_str: str) -> int | None:
     """Infer default num_speculative_tokens for DFlash/DSpark checkpoints when omitted."""
     low = model_str.lower()

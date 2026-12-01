@@ -1631,15 +1631,20 @@ class LLRSpeculator(SuffixSpeculator):
         assert spec is not None
         opts = dict(getattr(spec, "speculator_options", None) or {})
 
-        env_iso = os.environ.get("VLLM_LLR_TENANT_ISOLATION", "0").strip().lower() in (
-            "1", "true", "yes", "on",
+        from .vllm_plugin import resolve_llr_bool_option
+
+        tenant_isolation = resolve_llr_bool_option(
+            opts, "tenant_isolation", "VLLM_LLR_TENANT_ISOLATION", False
         )
-        tenant_isolation = bool(opts.get("tenant_isolation", env_iso))
         if tenant_isolation:
             self.has_corpus = False
 
-        enable_regraft = bool(opts.get("enable_regraft", True))
-        enable_bank = bool(opts.get("enable_ngram_bank", True))
+        enable_regraft = resolve_llr_bool_option(
+            opts, "enable_regraft", "VLLM_LLR_ENABLE_REGRAFT", True
+        )
+        enable_bank = resolve_llr_bool_option(
+            opts, "enable_ngram_bank", "VLLM_LLR_ENABLE_NGRAM_BANK", True
+        )
         vocab_size = int(vllm_config.model_config.get_vocab_size())
 
         self.llr_state = _LLRGPUState(
@@ -1884,10 +1889,11 @@ class _LLRSharedOverlayMixin:
         self._llr_fp_skip_max_batch = max(0, int(opts.get("fast_path_skip_max_batch", 4)))
         self._llr_parallel_min_overlay = max(1, int(opts.get("parallel_min_overlay_len", 3)))
 
-        env_iso = os.environ.get("VLLM_LLR_TENANT_ISOLATION", "0").strip().lower() in (
-            "1", "true", "yes", "on",
+        from .vllm_plugin import resolve_llr_bool_option
+
+        tenant_isolation = resolve_llr_bool_option(
+            opts, "tenant_isolation", "VLLM_LLR_TENANT_ISOLATION", False
         )
-        tenant_isolation = bool(opts.get("tenant_isolation", env_iso))
         self._llr_has_corpus = bool(opts.get("enable_corpus", not tenant_isolation)) and (
             not tenant_isolation
         )
@@ -1929,13 +1935,19 @@ class _LLRSharedOverlayMixin:
         self._llr_ingest_out = torch.zeros(2, dtype=torch.int64, device=device)
         self._llr_num_docs = 0
 
+        enable_regraft = resolve_llr_bool_option(
+            opts, "enable_regraft", "VLLM_LLR_ENABLE_REGRAFT", True
+        )
+        enable_bank = resolve_llr_bool_option(
+            opts, "enable_ngram_bank", "VLLM_LLR_ENABLE_NGRAM_BANK", True
+        )
         self.llr_state = _LLRGPUState(
             max_num_reqs=self._llr_max_num_reqs,
             num_spec_steps=self._llr_num_spec_steps,
             vocab_size=int(vllm_config.model_config.get_vocab_size()),
             device=device,
-            enable_regraft=bool(opts.get("enable_regraft", True)),
-            enable_bank=bool(opts.get("enable_ngram_bank", True)),
+            enable_regraft=enable_regraft,
+            enable_bank=enable_bank,
             tenant_isolation=tenant_isolation,
         )
 
@@ -1952,7 +1964,7 @@ class _LLRSharedOverlayMixin:
         _ACTIVE_LLR_SPECULATORS[id(self.req_states)] = weakref.ref(self)
         logger.info(
             "Initialized %s (K=%d, ar_steps=%d, min_suffix_len=%d, fp8_draft=%s, "
-            "adaptive=%s, acceptance_est=%s, fast_path_skip_max_b=%d, bank=%s, corpus=%s, tenant_isolation=%s).",
+            "adaptive=%s, acceptance_est=%s, fast_path_skip_max_b=%d, regraft=%s, bank=%s, corpus=%s, tenant_isolation=%s).",
             type(self).__name__,
             self._llr_num_spec_steps,
             self._llr_eagle_steps,
@@ -1961,6 +1973,7 @@ class _LLRSharedOverlayMixin:
             getattr(self, "enable_adaptive_verification", False),
             getattr(self, "use_acceptance_estimator", False),
             self._llr_fp_skip_max_batch if self._llr_enable_fast_path_skip else 0,
+            self.llr_state.enable_regraft,
             self.llr_state.enable_bank,
             self._llr_has_corpus,
             tenant_isolation,

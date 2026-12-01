@@ -12,6 +12,7 @@ from llr.plugins.vllm_plugin import (
     VLLMSpecDecodeLLRPlugin,
     register,
     register_vllm_speculative_methods,
+    resolve_llr_bool_option,
 )
 
 
@@ -305,3 +306,30 @@ def test_ast_repo_prompt_builders_and_executable_patch_verifier() -> None:
         c4 = [r["e2e_ms"] for r in po["results"]["llr_shared_k8"]["4.0"]["requests"]]
         ci4 = rp._block_bootstrap_ci_mean_ratio(b4, c4, block_size=4, n_boot=10000, seed=20261130)
         assert ci4["ratio"] == 1.1864 and ci4["ci95_low"] == 1.1587 and ci4["ci95_high"] == 1.2225
+
+
+def test_vllm_bool_option_env_and_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify VLLM_LLR_ENABLE_REGRAFT / NGRAM_BANK / TENANT_ISOLATION env vars and speculator_options precedence."""
+    for env_k in ("VLLM_LLR_ENABLE_REGRAFT", "VLLM_LLR_ENABLE_NGRAM_BANK", "VLLM_LLR_TENANT_ISOLATION"):
+        monkeypatch.delenv(env_k, raising=False)
+
+    # Defaults when neither opts nor env set
+    assert resolve_llr_bool_option({}, "enable_regraft", "VLLM_LLR_ENABLE_REGRAFT", True) is True
+    assert resolve_llr_bool_option({}, "enable_ngram_bank", "VLLM_LLR_ENABLE_NGRAM_BANK", True) is True
+    assert resolve_llr_bool_option({}, "tenant_isolation", "VLLM_LLR_TENANT_ISOLATION", False) is False
+
+    # Env vars take effect when speculator_options omits the key
+    monkeypatch.setenv("VLLM_LLR_ENABLE_REGRAFT", "0")
+    monkeypatch.setenv("VLLM_LLR_ENABLE_NGRAM_BANK", "false")
+    monkeypatch.setenv("VLLM_LLR_TENANT_ISOLATION", "1")
+    assert resolve_llr_bool_option({}, "enable_regraft", "VLLM_LLR_ENABLE_REGRAFT", True) is False
+    assert resolve_llr_bool_option({}, "enable_ngram_bank", "VLLM_LLR_ENABLE_NGRAM_BANK", True) is False
+    assert resolve_llr_bool_option({}, "tenant_isolation", "VLLM_LLR_TENANT_ISOLATION", False) is True
+
+    # Explicit speculator_options overrides env var cleanly
+    assert resolve_llr_bool_option({"enable_regraft": True}, "enable_regraft", "VLLM_LLR_ENABLE_REGRAFT", True) is True
+    assert resolve_llr_bool_option({"enable_ngram_bank": True}, "enable_ngram_bank", "VLLM_LLR_ENABLE_NGRAM_BANK", True) is True
+    assert resolve_llr_bool_option({"tenant_isolation": False}, "tenant_isolation", "VLLM_LLR_TENANT_ISOLATION", False) is False
+
+    # None in opts falls back to env var
+    assert resolve_llr_bool_option({"enable_regraft": None}, "enable_regraft", "VLLM_LLR_ENABLE_REGRAFT", True) is False
