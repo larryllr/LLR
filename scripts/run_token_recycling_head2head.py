@@ -29,8 +29,13 @@ ONE fixed verification budget (single CUDA-graph bucket), and IDENTICAL suffix s
             single bucket B_max=32, N=24, isolated subprocess):
         Exact replication of Suite 1A (6 arms + AR) and Suite 1B (Pure_TR vs Pure_TR_Regraft).
 
-Every arm enforces 100% token-for-token exact greedy parity vs StandardARDecoder and computes
-10,000-resample paired bootstrap 95% CIs (seed=20261130) across Overall, Code-Edit, and Low-Repeat.
+Every arm logs exact greedy parity counts against both StandardARDecoder (`exact_parity_vs_ar`)
+and the matched same-bucket baseline (`exact_parity_vs_base`)—with BF16 Q=1 vs. Q=B tiling near-ties
+reported transparently rather than aborting—asserts `graft_attempts == 0` on every non-regrafting
+baseline, and computes 10,000-resample paired bootstrap 95% CIs (seed=20261130) across Overall,
+Code-Edit, and Low-Repeat. Note that `TokenRecyclingAdjacencyMatrix` is a same-engine Python
+re-implementation (sparse dict + dynamic Zipfian priority-BFS heap) of Luo et al. (ACL 2025), whose
+upstream implementation uses a fixed static tree template and a GPU-resident adjacency tensor.
 """
 
 from __future__ import annotations
