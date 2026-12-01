@@ -137,6 +137,21 @@ def _spec_config_for_arm(arm: str, eagle3_model: str) -> tuple[dict[str, Any], d
             },
             {},
         )
+    if arm == "llr_dyn_bf16_nograft":
+        return (
+            {
+                "method": "llr",
+                "model": eagle3_model,
+                "num_speculative_tokens": 8,
+                "speculator_options": {
+                    "quantize_draft_fp8": False,
+                    "enable_regraft": False,
+                    "enable_ngram_bank": False,
+                    "tenant_isolation": True,
+                },
+            },
+            {"VLLM_LLR_QUANTIZE_DRAFT_FP8": "0", "VLLM_LLR_TENANT_ISOLATION": "1"},
+        )
     if arm == "llr_dyn_bf16_full":
         return (
             {
@@ -408,12 +423,10 @@ def _compute_comparisons(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     pairs = [
         ("e3_dyn_bf16", "e3_k8_bf16"),
-        ("e3_dyn_fp8head", "e3_dyn_bf16"),
+        ("llr_dyn_bf16_nograft", "e3_dyn_bf16"),
+        ("llr_dyn_bf16_full", "llr_dyn_bf16_nograft"),
         ("llr_dyn_bf16_full", "e3_dyn_bf16"),
         ("llr_dyn_fp8_full", "llr_dyn_bf16_full"),
-        ("llr_dyn_fp8_nograft", "e3_dyn_fp8head"),
-        ("llr_dyn_fp8_full", "llr_dyn_fp8_nograft"),
-        ("llr_dyn_fp8_full", "e3_dyn_fp8head"),
         ("llr_dyn_fp8_full", "e3_dyn_bf16"),
         ("llr_dyn_fp8_full", "e3_k8_bf16"),
     ]
@@ -481,7 +494,7 @@ def main() -> int:
     parser.add_argument("--num-requests", type=int, default=48)
     parser.add_argument(
         "--arms",
-        default="e3_k8_bf16,e3_dyn_bf16,e3_dyn_fp8head,llr_dyn_bf16_full,llr_dyn_fp8_nograft,llr_dyn_fp8_full",
+        default="e3_k8_bf16,e3_dyn_bf16,llr_dyn_bf16_nograft,llr_dyn_bf16_full,llr_dyn_fp8_full",
     )
     parser.add_argument("--port", type=int, default=8125)
     parser.add_argument("--out", default="/content/l4_vllm_matched_online_ablation.json")

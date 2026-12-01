@@ -1,19 +1,28 @@
-"""Faithful Token Recycling (Luo et al., ACL 2025) baseline inside LLREngine.
+"""Same-engine Token Recycling (Luo et al., ACL 2025) re-implementation inside LLREngine.
 
-Implements the exact adjacency-matrix top-k recycling mechanism from:
+Re-implements the online adjacency-matrix top-k recycling mechanism from:
     X. Luo, W. Wang, F. Wei, et al., "Turning Trash into Treasure: Accelerating
     Inference of Large Language Models with Token Recycling", ACL 2025.
 
+Implementation note vs. upstream Luo et al.:
+- Upstream Token Recycling uses a fixed static tree template paired with a
+  GPU-resident adjacency tensor.
+- To compare algorithms under identical GPU target forward kernels and fixed
+  verification budgets inside LLREngine, this same-engine re-implementation
+  stores the exact ``|V| x k`` adjacency map in a sparse Python dict and expands
+  candidate nodes via a dynamic Zipfian priority-BFS heap up to ``B_max``.
+
 Design guarantees for controlled head-to-head ablations:
-- Exact adjacency matrix ``M[tok] -> top_k`` (default ``k = 8``) updated from
-  **all** target verification tree nodes (both verified and rejected nodes),
-  plus the initial prompt prefill logits.
-- Priority-BFS draft tree construction matching Token Recycling's tapered tree
-  geometry (wide depth-1 coverage, deep rank-0 chains) while dynamically
-  skipping unpopulated matrix entries and duplicates so 100% of the available
-  verification budget ``B_max`` is utilized without strawman slot waste.
+- Adjacency map ``M[tok] -> top_k`` (default ``k = 8``) updated from **all**
+  target verification tree nodes (both verified and rejected nodes), plus the
+  initial prompt prefill logits.
+- Dynamic Zipfian priority-BFS tree construction matching Token Recycling's
+  tapered geometry (wide depth-1 coverage, deep rank-0 chains) while skipping
+  unpopulated entries and duplicates so 100% of ``B_max`` is utilized without
+  strawman slot waste.
 - Strictly causal (depends solely on past target forward passes), deterministic
-  point-mass proposals (``q_probs=None``), and 100% lossless for both T=0 and T>0.
+  point-mass proposals (``q_probs=None``), and lossless whenever per-prefix
+  target logits match.
 """
 
 from __future__ import annotations
