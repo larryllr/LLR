@@ -1,0 +1,29 @@
+{
+  "title": "LLR: Lossless Logit Regrafting for Multi-Source Speculative Tree Decoding across Transformer and Hybrid Linear-Attention LLMs",
+  "upload_type": "software",
+  "description": "Zero-retraining, multi-round filtration-exact speculative decoding framework salvaging rejected target logits into three-way counterfactual edit spines (Sub/Ins/Del) and an online 3-gram transition bank, paired with a persistent two-tier suffix index, zero-patch vLLM V1 (method='llr') and SGLang 2D-Tree plugins, Triton Dynamic-KV GQA + Split-K W4A16 kernels, Blackwell SM120 LIFO Gated-DeltaNet tree verification kernels, 67 automated tests, and full archived L4/G4/RTX 4080 benchmark data.",
+  "creators": [
+    {
+      "name": "Li, Liangrui",
+      "affiliation": "Independent Researcher"
+    }
+  ],
+  "license": "Apache-2.0",
+  "keywords": [
+    "speculative decoding",
+    "large language models",
+    "lossless logit regrafting",
+    "tree verification",
+    "vLLM",
+    "SGLang",
+    "Gated-DeltaNet",
+    "Triton"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/larryllr/LLR",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}

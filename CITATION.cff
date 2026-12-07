@@ -1,18 +1,31 @@
 cff-version: 1.2.0
-message: "If you use LLR (Lossless Logit Regrafting) in your research or software, please cite it as below."
-title: "LLR: Lossless Logit Regrafting for Multi-Source Speculative Tree Decoding"
-version: 0.1.0
-date-released: 2026-11-28
+message: "If you use LLR (Lossless Logit Regrafting) or its benchmarks in your research, please cite this work."
+type: software
+title: "LLR: Lossless Logit Regrafting for Multi-Source Speculative Tree Decoding across Transformer and Hybrid Linear-Attention LLMs"
+version: 1.0.0
+date-released: 2026-12-08
 license: Apache-2.0
 repository-code: "https://github.com/larryllr/LLR"
+url: "https://github.com/larryllr/LLR"
 authors:
-  - family-names: "Li"
-    given-names: "Liangrui"
-    email: "kuankuanllr@gmail.com"
+  - family-names: Li
+    given-names: Liangrui
+    email: kuankuanllr@gmail.com
     affiliation: "Independent Researcher"
 keywords:
   - speculative decoding
-  - lossless inference acceleration
   - large language models
-  - triton
-  - counterfactual regrafting
+  - lossless logit regrafting
+  - tree verification
+  - vLLM
+  - SGLang
+  - Gated-DeltaNet
+  - Triton
+abstract: >-
+  LLR (Lossless Logit Regrafting) is a zero-retraining inference framework that
+  salvages rejected target-model logits into three-way counterfactual edit spines
+  (Sub/Ins/Del) and an online 3-gram transition bank, merged with a persistent
+  two-tier suffix index inside a multi-round filtration-exact verifier. The
+  repository ships the reference Python/Triton engine, zero-patch vLLM V1 and
+  SGLang 2D-Tree serving plugins, Blackwell SM120 Gated-DeltaNet tree kernels
+  for Basalt, a 67-test verification suite, and archived real-GPU benchmark data.
