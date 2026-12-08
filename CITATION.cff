@@ -4,6 +4,14 @@ type: software
 title: "LLR: Lossless Logit Regrafting for Multi-Source Speculative Tree Decoding across Transformer and Hybrid Linear-Attention LLMs"
 version: 1.0.0
 date-released: 2026-12-08
+doi: "10.5281/zenodo.24958174"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.24958174"
+    description: "Zenodo Preprint Concept DOI (all versions)"
+  - type: doi
+    value: "10.5281/zenodo.24958175"
+    description: "Zenodo Preprint Version v1 DOI"
 license: Apache-2.0
 repository-code: "https://github.com/larryllr/LLR"
 url: "https://github.com/larryllr/LLR"

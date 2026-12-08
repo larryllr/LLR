@@ -4,6 +4,7 @@
 
 **Filtration-Exact Multi-Source Speculative Tree Decoding, Roofline Fusion & Zero-Dependency Quantization, and Blackwell SM120 Hybrid Linear-Attention Co-Design**
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24958174.svg)](https://doi.org/10.5281/zenodo.24958174)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.1%2B-EE4C2C.svg)](https://pytorch.org/)
@@ -314,7 +315,7 @@ Offline cold-corpus waves on stock `vllm==0.34.0` (`scripts/run_vllm_concurrent_
 
 ## Mathematical Losslessness
 
-Run the complete **62-test** Python verification suite (including all 4 stochastic counterexamples—saturated budgets, 3-round cross-round `INS`/`SUB` collision, and tight-budget best-first beam overlay chronological replay—greedy exact-tie `torch.argmax` parity across FP32/BF16, non-injective EAGLE-3 `d2t` `scatter_add_` parity, Target-First reference verifier parity, disabled-regraft 0-extraction & eager fallback `max_nodes` budget tests, bounded FIFO `CorpusSuffixIndex` eviction, per-tenant `llr-serve` isolation & UTF-8 multi-byte-safe SSE streaming tests, third-party `vllm.general_plugins` and SGLang 2D-Tree runtime hook tests, AST repository prompt & structural verifier tests, `--max-cache-len` propagation & SM89 CPU-staged FP8 tests, 30,000-trial 6-regime all-lineage $\chi^2$ audit, and 20,001-tree Proposition 1 verification) locally (CPU or CUDA):
+Run the complete **67-test** Python verification suite (including all 4 stochastic counterexamples—saturated budgets, 3-round cross-round `INS`/`SUB` collision, and tight-budget best-first beam overlay chronological replay—greedy exact-tie `torch.argmax` parity across FP32/BF16, non-injective EAGLE-3 `d2t` `scatter_add_` parity, Target-First reference verifier parity, disabled-regraft 0-extraction & eager fallback `max_nodes` budget tests, bounded FIFO `CorpusSuffixIndex` eviction, per-tenant `llr-serve` isolation & UTF-8 multi-byte-safe SSE streaming tests, third-party `vllm.general_plugins` and SGLang 2D-Tree runtime hook tests, AST repository prompt & structural verifier tests, `--max-cache-len` propagation & SM89 CPU-staged FP8 tests, 30,000-trial 6-regime all-lineage $\chi^2$ audit, and 20,001-tree Proposition 1 verification) locally (CPU or CUDA):
 
 ```bash
 pytest -v
@@ -329,10 +330,12 @@ And inside Basalt (`integrations/basalt/`), both the **4 end-to-end SM120 tree `
 
 ```bibtex
 @misc{li2026llr,
-  title  = {LLR: Lossless Logit Regrafting for Multi-Source Speculative Tree Decoding across Transformer and Hybrid Linear-Attention LLMs},
-  author = {Liangrui Li},
-  year   = {2026},
-  url    = {https://github.com/larryllr/LLR}
+  title     = {LLR: Lossless Logit Regrafting for Multi-Source Speculative Tree Decoding across Transformer and Hybrid Linear-Attention LLMs},
+  author    = {Liangrui Li},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.24958174},
+  url       = {https://doi.org/10.5281/zenodo.24958174}
 }
 ```
 
